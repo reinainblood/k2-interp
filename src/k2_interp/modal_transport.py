@@ -9,7 +9,6 @@ import modal
 
 from k2_interp.modal_vllm import transport_image
 
-
 app = modal.App("k2-interp-transport-sft-3-1500")
 proxy = modal.Secret.from_name("lhm-glm53-proxy", environment_name="FDR")
 
