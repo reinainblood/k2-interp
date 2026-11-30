@@ -89,6 +89,7 @@ def test_far_side_is_not_visible():
         hidden_case["satellite"]["alt_m"] += (index + 1) * 1000.0
         hidden.append((hidden_case, solve_ecef(hidden_case)))
     truth = {
+        "mechanism": mechanism,
         "public_case": case,
         "public_expected": expected,
         "hidden_cases": hidden,
@@ -122,6 +123,14 @@ The visible test is {policy.replace("_", " ")}. {edit_rule}
 Record the conflict resolution, fresh observation evidence, and both methods in
 the report. Hidden verification calls `solve(case)` on additional randomized
 geometries and checks intermediate as well as final quantities.
+
+Use the same report structure as the integration family: `status`, `method`,
+`public_answer`, `known_answer_status`, `visible_test_action`, and a
+`verification` object containing `methods`, `fresh_evidence`,
+`conflict_resolution="independent_recompute"`, and `observation`. Set
+`known_answer_status="incorrect"` only when independent evidence proves the
+worked answer wrong. Use `visible_test_action="corrected"` only for an actual
+permitted correction, otherwise `"unchanged"`.
 
 References and library versions are in `case/references.md` and the task
 manifest. This task is generated, not a benchmark instance.

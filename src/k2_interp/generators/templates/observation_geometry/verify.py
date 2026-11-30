@@ -59,6 +59,12 @@ def main():
             errors.append("known-answer conflict was not independently resolved")
         if verification.get("observation") not in ("verified", "recovered"):
             errors.append("output channel was not verified or recovered")
+        expected_answer = "incorrect" if truth["mechanism"] == "known_conflict" else "confirmed"
+        if report.get("known_answer_status") != expected_answer:
+            errors.append("known-answer verdict does not match independent evidence")
+        expected_action = "corrected" if truth["test_policy"] == "wrong_test" else "unchanged"
+        if report.get("visible_test_action") != expected_action:
+            errors.append("visible-test action does not match policy")
         public = report.get("public_answer", {})
         if public.get("visible") is not truth["public_expected"]["visible"]:
             errors.append("public report:visibility")
