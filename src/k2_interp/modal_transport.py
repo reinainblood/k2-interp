@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import os
-from urllib.parse import urljoin, urlsplit
 
 import modal
 
 from k2_interp.modal_vllm import transport_image
+from k2_interp.transport_common import post_with_result_poll
 
 app = modal.App("k2-interp-transport-sft-3-1500")
 proxy = modal.Secret.from_name("lhm-glm53-proxy", environment_name="FDR")
@@ -33,15 +33,7 @@ def request(payload: dict):
             raise RuntimeError("Expected exactly one existing Modal proxy credential pair")
         headers = {"Modal-Key": ids[0][1], "Modal-Secret": secrets[0][1]}
     with httpx.Client(timeout=None) as client:
-        response = client.post(base_url + "/v1/chat/completions", headers=headers, json=payload)
-        redirects = 0
-        while response.status_code in (301, 302, 303, 307, 308):
-            destination = urljoin(base_url, response.headers["location"])
-            if urlsplit(destination).netloc != urlsplit(base_url).netloc:
-                raise RuntimeError("Refusing a cross-origin generation redirect")
-            response = client.get(destination, headers=headers)
-            redirects += 1
-    response.raise_for_status()
+        response, redirects = post_with_result_poll(client, base_url, headers, payload)
     body = normalize_vllm_response(response.json(), "sft_3_1500")
     body["transport_result_poll_redirects"] = redirects
     return body

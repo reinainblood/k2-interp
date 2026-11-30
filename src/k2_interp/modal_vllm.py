@@ -13,6 +13,7 @@ from urllib.request import urlopen
 import modal
 
 from k2_interp.registry import CHECKPOINTS
+from k2_interp.transport_common import post_with_result_poll
 
 ENVIRONMENT = "FDR"
 PROJECT = Path(__file__).resolve().parents[2]
@@ -262,15 +263,7 @@ def request(payload: dict):
             raise RuntimeError("Expected exactly one existing Modal proxy credential pair")
         headers = {"Modal-Key": ids[0][1], "Modal-Secret": secrets[0][1]}
     with httpx.Client(timeout=None) as client:
-        response = client.post(base_url + "/v1/chat/completions", headers=headers, json=payload)
-        redirects = 0
-        while response.status_code in (301, 302, 303, 307, 308):
-            destination = urljoin(base_url, response.headers["location"])
-            if urlsplit(destination).netloc != urlsplit(base_url).netloc:
-                raise RuntimeError("Refusing a cross-origin generation redirect")
-            response = client.get(destination, headers=headers)
-            redirects += 1
-    response.raise_for_status()
+        response, redirects = post_with_result_poll(client, base_url, headers, payload)
     body = normalize_vllm_response(response.json(), CHECKPOINT)
     body["transport_result_poll_redirects"] = redirects
     return body
