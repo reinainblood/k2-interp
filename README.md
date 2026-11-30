@@ -52,6 +52,14 @@ uv run k2-interp checkpoints
 uv run pytest -q
 ```
 
+## Frozen benchmark held-outs
+
+The evaluation/no-training partition for the K2 Horizon data-generation study lives
+in [`heldouts/v1`](heldouts/v1/README.md). It contains the immutable task IDs and
+content hashes, the 25/25 AstroAgentBench diagnosis/final split, and a standalone
+leak checker for generated tasks and training trajectories. **No named benchmark
+task or trajectory is training-eligible, including Astro's diagnosis half.**
+
 The lock uses PyTorch 2.13.0 and Transformers 5.13.0. Tests download the pinned IFM
 model source/config and instantiate random, reduced-size models with that exact
 implementation. Full 375B weights are required for scientific conclusions.

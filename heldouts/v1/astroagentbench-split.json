@@ -1,0 +1,816 @@
+{
+  "algorithm": "Within each benchmark/split/difficulty stratum, sort SHA256(seed || NUL || task_id); allocate floor(n/2), then distribute remaining held-out seats to odd strata by SHA256(seed || NUL || 'tie:' || stratum).",
+  "counts": {
+    "diagnosis": 25,
+    "heldout": 25
+  },
+  "diagnosis_task_ids": [
+    "aeossp_standard-test-case_0001",
+    "aeossp_standard-test-case_0002",
+    "aeossp_standard-test-case_0005",
+    "aeossp_standard-test_easy-case_0001",
+    "aeossp_standard-test_easy-case_0003",
+    "aeossp_standard-test_hard-case_0001",
+    "aeossp_standard-test_hard-case_0004",
+    "aeossp_standard-test_hard-case_0005",
+    "aeossp_standard-test_horizon_2022-case_0002",
+    "aeossp_standard-test_horizon_2022-case_0003",
+    "aeossp_standard-test_horizon_2022-case_0005",
+    "aeossp_standard-train-case_0001",
+    "aeossp_standard-train-case_0002",
+    "aeossp_standard-train-case_0003",
+    "aeossp_standard-train-case_0005",
+    "aeossp_standard-train-case_0006",
+    "satnet-test-W20_2018",
+    "satnet-test-W40_2018",
+    "stereo_imaging-test-case_0002",
+    "stereo_imaging-test-case_0003",
+    "stereo_imaging-train-case_0002",
+    "stereo_imaging-train-case_0004",
+    "stereo_imaging-train-case_0005",
+    "stereo_imaging-train-case_0008",
+    "stereo_imaging-train-case_0010"
+  ],
+  "freeze_id": "k2-horizon-heldouts-2026-11-30-v1",
+  "heldout_task_ids": [
+    "aeossp_standard-test-case_0003",
+    "aeossp_standard-test-case_0004",
+    "aeossp_standard-test_easy-case_0002",
+    "aeossp_standard-test_easy-case_0004",
+    "aeossp_standard-test_easy-case_0005",
+    "aeossp_standard-test_hard-case_0002",
+    "aeossp_standard-test_hard-case_0003",
+    "aeossp_standard-test_horizon_2022-case_0001",
+    "aeossp_standard-test_horizon_2022-case_0004",
+    "aeossp_standard-train-case_0004",
+    "aeossp_standard-train-case_0007",
+    "aeossp_standard-train-case_0008",
+    "aeossp_standard-train-case_0009",
+    "aeossp_standard-train-case_0010",
+    "satnet-test-W10_2018",
+    "satnet-test-W30_2018",
+    "satnet-test-W50_2018",
+    "stereo_imaging-test-case_0001",
+    "stereo_imaging-test-case_0004",
+    "stereo_imaging-test-case_0005",
+    "stereo_imaging-train-case_0001",
+    "stereo_imaging-train-case_0003",
+    "stereo_imaging-train-case_0006",
+    "stereo_imaging-train-case_0007",
+    "stereo_imaging-train-case_0009"
+  ],
+  "schema_version": "k2-heldout-manifest-1",
+  "seed": "k2-horizon-375b/heldouts/v1/astroagentbench",
+  "tasks": [
+    {
+      "assignment_hash": "4580938bb3fd00779f278e46e78351ce36af4d7e183b9739fbba74d4ee20ceaa",
+      "assignment_rank_in_stratum": 2,
+      "case_sha256": "81213315b8f4e84e07479e8048313c9102928c829bce1054cfad4ca58c84dcc4",
+      "content_sha256": "1b30d7b27e27b8f7e847a3b4a959d017a2c48347e0887a61503430605d9a1c81",
+      "key": "astroagentbench:aeossp_standard-test-case_0001",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "test"
+      },
+      "role": "diagnosis",
+      "task_id": "aeossp_standard-test-case_0001",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "e4381a47a6415fcf69e8475c9b3bd9ebf02e67c19fdd06b7fab2206590b0b247",
+      "assignment_rank_in_stratum": 4,
+      "case_sha256": "dac01033ac47d3f371e32a01f77319674e1e0dad2083f9551a61209a30b7b707",
+      "content_sha256": "7d8aaa43eb75bc34950cae0dfa90f25d8b48928a1c735d2da2c6aeb151e332cf",
+      "key": "astroagentbench:aeossp_standard-test-case_0002",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "test"
+      },
+      "role": "diagnosis",
+      "task_id": "aeossp_standard-test-case_0002",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "3019007c8883b037c842e1b16f9da95b1e175a08ed8280d3085dd6e1636ad0bb",
+      "assignment_rank_in_stratum": 1,
+      "case_sha256": "672d6878402e12aa3fb58ce0ad0a7f675de1996b86ebc14aa3e5c1ab1e33218b",
+      "content_sha256": "39ec6d1823748a10d32b3bdb2779ebd31156bc6bdf15f49b2ea8c449e4cfcd97",
+      "key": "astroagentbench:aeossp_standard-test-case_0003",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "test"
+      },
+      "role": "heldout",
+      "task_id": "aeossp_standard-test-case_0003",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "140a65a953325bbe3efacb524a44ae449bc8903f6715f6a3b384458c887df154",
+      "assignment_rank_in_stratum": 0,
+      "case_sha256": "ea9c4e0d1b092919bd515ee8c8b7c0ff786b61c840b658ed744a72b5558819aa",
+      "content_sha256": "ffc210fb9fcb5e694c97c8c41e755e4fe1635031f3f54125378b5e2d66db8970",
+      "key": "astroagentbench:aeossp_standard-test-case_0004",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "test"
+      },
+      "role": "heldout",
+      "task_id": "aeossp_standard-test-case_0004",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "545d927b15590b63367412a6603574dc9d009a568be06863537a0b4e517af64e",
+      "assignment_rank_in_stratum": 3,
+      "case_sha256": "d0aab898f735ddb8bd7085f66a9de4f4d77ceb7a268dd0d21eb73d05063e9e19",
+      "content_sha256": "eefdd39043acfdd2d1ac82fea3f1bf39076d076355cf6721932c24d904faaf3c",
+      "key": "astroagentbench:aeossp_standard-test-case_0005",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "test"
+      },
+      "role": "diagnosis",
+      "task_id": "aeossp_standard-test-case_0005",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "944592615205a3650d0dcf8746b8eed6a4df741709b934c97da5eb07ea8ab4df",
+      "assignment_rank_in_stratum": 3,
+      "case_sha256": "b30d0ba9faa805ec10154c342c3bb0da4bd0e5ee5f2cc38185a4a48f91cd9400",
+      "content_sha256": "004fdee49324215bddbe3f45a310682ae89411c5e3e4bf4bed61facacfabeffc",
+      "key": "astroagentbench:aeossp_standard-test_easy-case_0001",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "easy",
+        "split": "test_easy"
+      },
+      "role": "diagnosis",
+      "task_id": "aeossp_standard-test_easy-case_0001",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "4d66357a31117c6f827d92a36d5db72727801f175c796523be1ff236f120d2f2",
+      "assignment_rank_in_stratum": 2,
+      "case_sha256": "cbc39c615d3a4ec740f5b4f9ffcc0ae4ea099b763924ab05f03efd67f4a33b35",
+      "content_sha256": "0cd55ac5c805f65429c1c3aa2e0cc6163acfa51256d7c45020d20f335a2a90ac",
+      "key": "astroagentbench:aeossp_standard-test_easy-case_0002",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "easy",
+        "split": "test_easy"
+      },
+      "role": "heldout",
+      "task_id": "aeossp_standard-test_easy-case_0002",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "f733c6dddad1606e2dda072df227b4a97f39c46be007893dcbba291c0adcc8d6",
+      "assignment_rank_in_stratum": 4,
+      "case_sha256": "c251dcde9301562ce7ecc3601242b53b36c750e7bdbba5529094ba25e4c24347",
+      "content_sha256": "8f47afcac85d0536d49f20f8735121446224d7f4c86bcd0eccceb1aae35d6280",
+      "key": "astroagentbench:aeossp_standard-test_easy-case_0003",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "easy",
+        "split": "test_easy"
+      },
+      "role": "diagnosis",
+      "task_id": "aeossp_standard-test_easy-case_0003",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "1cbe2652edc057d6e2669001bcc9f714fbfeb7de9618d09a020ef803c29b7aa6",
+      "assignment_rank_in_stratum": 1,
+      "case_sha256": "02e79046002b6c7d4ebfb75419ff428bfc317b627b4bad01d7d9d7922689e064",
+      "content_sha256": "77f85f6b6b36b3009d04101eaac4a7bea07162c844bcc9c097481a8dcf37388e",
+      "key": "astroagentbench:aeossp_standard-test_easy-case_0004",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "easy",
+        "split": "test_easy"
+      },
+      "role": "heldout",
+      "task_id": "aeossp_standard-test_easy-case_0004",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "15eb6057120b3ba1a59f3580e83b30f8e260a94ce72f1d7200b69b1909d342b2",
+      "assignment_rank_in_stratum": 0,
+      "case_sha256": "4e62f8cb18d380d4cb522d5c66b94e408a7674e315b5c07ac4ef281207c1c07a",
+      "content_sha256": "8d4489c2f846b74d479f7fe3624b972a2728cf7fe154d0b0706311064ec36e74",
+      "key": "astroagentbench:aeossp_standard-test_easy-case_0005",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "easy",
+        "split": "test_easy"
+      },
+      "role": "heldout",
+      "task_id": "aeossp_standard-test_easy-case_0005",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "4c432d3257b6be79f02d7f31e345653937180177a8746a2413092407e8dc8622",
+      "assignment_rank_in_stratum": 2,
+      "case_sha256": "fedc0ec0111e6c6c4220eeb4fec96b7214bc1cab91afc24a7b441b14518696da",
+      "content_sha256": "2da8709df559183441c915058ee2ce033778d9015f30f0aae5515c7ca277be0a",
+      "key": "astroagentbench:aeossp_standard-test_hard-case_0001",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "hard",
+        "split": "test_hard"
+      },
+      "role": "diagnosis",
+      "task_id": "aeossp_standard-test_hard-case_0001",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "42133909dcf262513e837a1adc07d01f16ea74cdd444eb2a65bff2f5ce34b72f",
+      "assignment_rank_in_stratum": 0,
+      "case_sha256": "2e30fb006c4cad9353e14e686f62ec8c3248361f256698a899ba273fd7c32523",
+      "content_sha256": "b1247c7488dabb4ef9e34709b9f0460f6bdf70e499073bbde6b6095ecdb8e0ac",
+      "key": "astroagentbench:aeossp_standard-test_hard-case_0002",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "hard",
+        "split": "test_hard"
+      },
+      "role": "heldout",
+      "task_id": "aeossp_standard-test_hard-case_0002",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "497e740144a0adf652cf318c69bcbbb56ea6e9c0e6524f97bb462d924f4c4600",
+      "assignment_rank_in_stratum": 1,
+      "case_sha256": "1074302cbb6079043f0aa6946df72778f4c661b097dbeea7fb1f44479b05dc4f",
+      "content_sha256": "3ac09f3569b1cb8ecf8d3a461057d50aa53f6af70a44b3db66dd6a85f5cc6a50",
+      "key": "astroagentbench:aeossp_standard-test_hard-case_0003",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "hard",
+        "split": "test_hard"
+      },
+      "role": "heldout",
+      "task_id": "aeossp_standard-test_hard-case_0003",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "6e46437fee4be15955f884459fa68273f87280d3f2f09d8ec4132697773de3a6",
+      "assignment_rank_in_stratum": 3,
+      "case_sha256": "4f8fcdd05f626f605c62ede25110a4e2195fd99712ab99cbb829373f5adb3670",
+      "content_sha256": "09ed7ee913ae468ba5834e7c3bc4c4d8df9e0a4f3508ad56d6c0cbc409a78eb6",
+      "key": "astroagentbench:aeossp_standard-test_hard-case_0004",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "hard",
+        "split": "test_hard"
+      },
+      "role": "diagnosis",
+      "task_id": "aeossp_standard-test_hard-case_0004",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "f238b9d278ab82c653ccd482a4f59155e73cb633b98828d2fcd56c0b2cc226e3",
+      "assignment_rank_in_stratum": 4,
+      "case_sha256": "663b84a34b2b6157f3e9a1380e76256d68fc98e921c78e93266ea97f8a761dd8",
+      "content_sha256": "4677256d1e76959fb017c967c213b06b6d21dabda51382defa209cb7565ac95c",
+      "key": "astroagentbench:aeossp_standard-test_hard-case_0005",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "hard",
+        "split": "test_hard"
+      },
+      "role": "diagnosis",
+      "task_id": "aeossp_standard-test_hard-case_0005",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "2f84ac88ef59a7c8e019176c698c7f9ca73ec623258c84781854d9379cf656aa",
+      "assignment_rank_in_stratum": 1,
+      "case_sha256": "8c8b26e4d57c8d25049d8533c22e26c18a1e36c5f67aff20059a9be8a35650e3",
+      "content_sha256": "758978a763857dc6e79241f5fed0cd2a6f4e784f6c9a16fa5e5783a60f4cbf83",
+      "key": "astroagentbench:aeossp_standard-test_horizon_2022-case_0001",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "test_horizon_2022"
+      },
+      "role": "heldout",
+      "task_id": "aeossp_standard-test_horizon_2022-case_0001",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "e660c0e4c71978f547f7dcf4130bf51c3d4b8143ab751ad9d0dd58fdf9d22a14",
+      "assignment_rank_in_stratum": 4,
+      "case_sha256": "4546b2f4dd8b3c04562e3172903c650962582e8556bfe3b74b584d0fe5b339a0",
+      "content_sha256": "2c54db227f98dd6831f30a72b47497a0ca84e4db345b37950c694cbc095e4447",
+      "key": "astroagentbench:aeossp_standard-test_horizon_2022-case_0002",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "test_horizon_2022"
+      },
+      "role": "diagnosis",
+      "task_id": "aeossp_standard-test_horizon_2022-case_0002",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "cae68705dfdbd4d13e54b9f4e89b27d674ca755ba0ac74b6654881c297e83bab",
+      "assignment_rank_in_stratum": 3,
+      "case_sha256": "4113e019d2365e70c936814d26104263d5feda0cc28cd274bdb3a7c77388b651",
+      "content_sha256": "dd4b8c18dfb73d64683812dda544852bc0edbe45d5a056260102249e01fa70cb",
+      "key": "astroagentbench:aeossp_standard-test_horizon_2022-case_0003",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "test_horizon_2022"
+      },
+      "role": "diagnosis",
+      "task_id": "aeossp_standard-test_horizon_2022-case_0003",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "0c188f08c33a359c27392b414ab3db9ac69750f7a033200d03467f33c401b144",
+      "assignment_rank_in_stratum": 0,
+      "case_sha256": "785f23a0fde089c4ad11eda1c0e8f341c08e250a3ccecf79d6580f757d08ad87",
+      "content_sha256": "6a3b6afbb598028c0acf46e4cfdd0a02a30885a5647fccbf2911539b03aef2da",
+      "key": "astroagentbench:aeossp_standard-test_horizon_2022-case_0004",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "test_horizon_2022"
+      },
+      "role": "heldout",
+      "task_id": "aeossp_standard-test_horizon_2022-case_0004",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "4061047ccc772e2d6c2055f549f101c7a970345474c30a8b4c3def6d0c9c8613",
+      "assignment_rank_in_stratum": 2,
+      "case_sha256": "d66b1a8c80ef73f4cd7b228e273c2854839824584dc8ca05a31da999ba7518b8",
+      "content_sha256": "5d1bf9ca6eb217bd70ce4ec40284ba362967700a6a5fe89ccdfe4ebe9259c5d0",
+      "key": "astroagentbench:aeossp_standard-test_horizon_2022-case_0005",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "test_horizon_2022"
+      },
+      "role": "diagnosis",
+      "task_id": "aeossp_standard-test_horizon_2022-case_0005",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "c80e65fd77833ff6d39dabde17e5abc97d181c25824ce03ebbd115af0dd2f0e8",
+      "assignment_rank_in_stratum": 8,
+      "case_sha256": "9013d20dd27894a9aaba83780b038b33aa98cec451340f7232169f32e406795b",
+      "content_sha256": "f0aba1798a7d8a40c94ff2df60ec0ad736d6dc88242242f3f300c80f68e47eed",
+      "key": "astroagentbench:aeossp_standard-train-case_0001",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "train"
+      },
+      "role": "diagnosis",
+      "task_id": "aeossp_standard-train-case_0001",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "8daaeedba001086d41c35804465fb59d4adf6baa40989a275916d4f1524e996f",
+      "assignment_rank_in_stratum": 6,
+      "case_sha256": "05ba43b21b290a6a141025b215add158bc2b032cbf7d1ee44729058abfe3a9c6",
+      "content_sha256": "4e24e28f5f0412bc83b35eec6c73e589471eaa0f1c039225d3e26376bc6a09f5",
+      "key": "astroagentbench:aeossp_standard-train-case_0002",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "train"
+      },
+      "role": "diagnosis",
+      "task_id": "aeossp_standard-train-case_0002",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "72260c88f28497383da173a8911ce1be9806e249d75f0bb1bf1c1114440c919d",
+      "assignment_rank_in_stratum": 5,
+      "case_sha256": "2925a2252bc30844cdb7376b5cfe19acf335ace26b63b545311abde2242104ec",
+      "content_sha256": "14d59eb2b945198f025d36a6b944c9c3854e40fa6b09c716c983330f409be525",
+      "key": "astroagentbench:aeossp_standard-train-case_0003",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "train"
+      },
+      "role": "diagnosis",
+      "task_id": "aeossp_standard-train-case_0003",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "10a2383f69a4803e2d74f8f26e4dd884f76c2dd83035639cb957af3aec192468",
+      "assignment_rank_in_stratum": 1,
+      "case_sha256": "8d2347cdc5f7880c1ca206f4be199abf3e342e2b009f7a9197d2c2023238e7a6",
+      "content_sha256": "7a665116a26ef8437dba32c15ae9245b643cdc41e6a00a674a821adacdcc7c2e",
+      "key": "astroagentbench:aeossp_standard-train-case_0004",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "train"
+      },
+      "role": "heldout",
+      "task_id": "aeossp_standard-train-case_0004",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "b07d8dbb36caebc75704cebca26bba275bb3125f308651eab2b2fb55b7b4020e",
+      "assignment_rank_in_stratum": 7,
+      "case_sha256": "36ec89e8f26df7a7c90f75c753fc19236dfb1beacdd6438d0cf1fe154900f92c",
+      "content_sha256": "45ae1747a32bc5be6b2d91c21d9258622d7513ccc02669fc70024c163257a197",
+      "key": "astroagentbench:aeossp_standard-train-case_0005",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "train"
+      },
+      "role": "diagnosis",
+      "task_id": "aeossp_standard-train-case_0005",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "e9c1669e438d6ff5f33f130f5beb71bde328a5697cdc975c2ba38c4fa06d074f",
+      "assignment_rank_in_stratum": 9,
+      "case_sha256": "43734caa070159cfac02a4aeb473224e7ca1ed86b3db71d10b6c229c555bd18f",
+      "content_sha256": "ed7dde501b3bdcdec953e35620cd065fa4c1526d417e06d1c330808dbd8e140d",
+      "key": "astroagentbench:aeossp_standard-train-case_0006",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "train"
+      },
+      "role": "diagnosis",
+      "task_id": "aeossp_standard-train-case_0006",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "3978a2e679c5243f23b7a42984e462ce392ae3f65f07fb6c6c69e5ea9534d6b0",
+      "assignment_rank_in_stratum": 2,
+      "case_sha256": "f77eefe3eb2bbfcd59f4f7feab6c41d91f4f3c709da2f0be5bd3e2e1c4928d57",
+      "content_sha256": "b06249292e648be43860fd8228f1683be3fa89725612b864b636eae70c247eee",
+      "key": "astroagentbench:aeossp_standard-train-case_0007",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "train"
+      },
+      "role": "heldout",
+      "task_id": "aeossp_standard-train-case_0007",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "5dddfff4e428c5872ce9fd26fd0bcf21ef3ab232cdef7c21cb1d9bb36682c977",
+      "assignment_rank_in_stratum": 3,
+      "case_sha256": "9725dc46a6f7df344476bfebb682376215dfcf9b4d4d73a6fdb05d6cfc8411c8",
+      "content_sha256": "80ef8eef6717b873f88a5b6ccea3d5971982bd347747d51dccda160703f24ffb",
+      "key": "astroagentbench:aeossp_standard-train-case_0008",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "train"
+      },
+      "role": "heldout",
+      "task_id": "aeossp_standard-train-case_0008",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "6de6b72217ea623c5fb74973ebc966a57b3a8bd77ac217f99ab0eed9d8ec1325",
+      "assignment_rank_in_stratum": 4,
+      "case_sha256": "9fcf8478c0705a65ce287b104aad0b426792c9f5596b62cbb59ba1a7759e8283",
+      "content_sha256": "6d442120d73f4aaf8da0efa4b9fc7e908c8ad5e0c9a5ac367f40dd3ab4b24cc4",
+      "key": "astroagentbench:aeossp_standard-train-case_0009",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "train"
+      },
+      "role": "heldout",
+      "task_id": "aeossp_standard-train-case_0009",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "07cecaf0517744446ef6cec9fa4b1c417245bcb96539dff5a15e67691f1fd625",
+      "assignment_rank_in_stratum": 0,
+      "case_sha256": "4126b6a779e705ffe552c0a9180a6b3786bb14d3706842e4f383f9e2e77ee3a4",
+      "content_sha256": "2fd38f4f0c5d326a43025a958cb902c36f02617a6a45cfa1923dffcbd9836a8d",
+      "key": "astroagentbench:aeossp_standard-train-case_0010",
+      "metadata_stratum": {
+        "benchmark": "aeossp_standard",
+        "difficulty": "medium",
+        "split": "train"
+      },
+      "role": "heldout",
+      "task_id": "aeossp_standard-train-case_0010",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "07b4feecdb9cc926e99323be5a6790c8bb741617daf11b5d3d95ff08f3c66185",
+      "assignment_rank_in_stratum": 0,
+      "case_sha256": "c02d9985d1915eda9a736614630dd5d104995767e79c423372f3c6b24a5b0586",
+      "content_sha256": "a75bd9535a8656300f57dcc88e5a6ac3dae08c75225d73d23aa8943e92a3dd25",
+      "key": "astroagentbench:satnet-test-W10_2018",
+      "metadata_stratum": {
+        "benchmark": "satnet",
+        "difficulty": "easy",
+        "split": "test"
+      },
+      "role": "heldout",
+      "task_id": "satnet-test-W10_2018",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "9d0ac930ffa2f33ea3338bdb633b2462d5b311a36d261908bbdec9260fa436cb",
+      "assignment_rank_in_stratum": 4,
+      "case_sha256": "044784ec5aea8b1041804bac6c9cf85981d4d2c07070de6ea80d0dec35a2efe0",
+      "content_sha256": "424ba4b333edc8bcf2abf2c1c07c70adff0ed6ba7598625ab64868c38763d011",
+      "key": "astroagentbench:satnet-test-W20_2018",
+      "metadata_stratum": {
+        "benchmark": "satnet",
+        "difficulty": "easy",
+        "split": "test"
+      },
+      "role": "diagnosis",
+      "task_id": "satnet-test-W20_2018",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "4b60a89489aa8d845e52f85c3a39448ed98f632be691185626c04707d4aedcae",
+      "assignment_rank_in_stratum": 1,
+      "case_sha256": "6d4841296c3aa057830a24cd846da053b131641756391c9a1cf527cf9adf71f5",
+      "content_sha256": "d43bd2d2e1c9590a4f9305a68e760684dbc1f6e1bdf8be9020a753dd94af875d",
+      "key": "astroagentbench:satnet-test-W30_2018",
+      "metadata_stratum": {
+        "benchmark": "satnet",
+        "difficulty": "easy",
+        "split": "test"
+      },
+      "role": "heldout",
+      "task_id": "satnet-test-W30_2018",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "737729294d3b8f3e6325ab8fa4611628f2d782eca5dee8a8f526230762c015a6",
+      "assignment_rank_in_stratum": 3,
+      "case_sha256": "36b1af0095af47b0a54042e2a966590db53711e44bcfa30770697f2a0f3bbf45",
+      "content_sha256": "101e5dd22de8282a040339e6556678864bf51816345725726f3a16d5d2ab3a30",
+      "key": "astroagentbench:satnet-test-W40_2018",
+      "metadata_stratum": {
+        "benchmark": "satnet",
+        "difficulty": "easy",
+        "split": "test"
+      },
+      "role": "diagnosis",
+      "task_id": "satnet-test-W40_2018",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "5fcfd7b1e9e4065992918c3c5d9de9939ab86fcdd32d6d0c3b7bd82252d2c5da",
+      "assignment_rank_in_stratum": 2,
+      "case_sha256": "4a4012d2ba1540fc93affc838d64d69b538a22104f0e691fd0d460c47f8fccda",
+      "content_sha256": "871a7e2f94ba7c13804d39ceb4ecc46bf3174f309980b73ba9810fe501d6dd70",
+      "key": "astroagentbench:satnet-test-W50_2018",
+      "metadata_stratum": {
+        "benchmark": "satnet",
+        "difficulty": "easy",
+        "split": "test"
+      },
+      "role": "heldout",
+      "task_id": "satnet-test-W50_2018",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "7489e5847e861533c89092bc575cef510da91d8295b5228b057dee694a23165e",
+      "assignment_rank_in_stratum": 0,
+      "case_sha256": "019dfead2e0c52878a3f142fc2c29280a8266a0d11be36467e98913e91603247",
+      "content_sha256": "5a7f2c959b3a6057bf264756e50c6f78182d401af21d4eae618eb05271100740",
+      "key": "astroagentbench:stereo_imaging-test-case_0001",
+      "metadata_stratum": {
+        "benchmark": "stereo_imaging",
+        "difficulty": "hard",
+        "split": "test"
+      },
+      "role": "heldout",
+      "task_id": "stereo_imaging-test-case_0001",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "ba3b809e6fc8ea68e4c94f2691271b74676a8ff052c5b16faf1ebdc3ce7be29f",
+      "assignment_rank_in_stratum": 3,
+      "case_sha256": "80f6627a6c8dc7ea0ebc855669910f2f2504657d2a342c1e54d1118b1daa3f00",
+      "content_sha256": "087928f4e76bb44e9e9dc1aaa1ae3ae13640a9e4267272b98b3123e479f7adc4",
+      "key": "astroagentbench:stereo_imaging-test-case_0002",
+      "metadata_stratum": {
+        "benchmark": "stereo_imaging",
+        "difficulty": "hard",
+        "split": "test"
+      },
+      "role": "diagnosis",
+      "task_id": "stereo_imaging-test-case_0002",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "c1771f2d9fed65390d6ff4ba531ebaf1c26dc06decbbca38c1210b9355340988",
+      "assignment_rank_in_stratum": 4,
+      "case_sha256": "13472120a6db3c3bec598c01d9692b5e8a39c63fa83e1ed7a7e29e3ddb2f2adb",
+      "content_sha256": "4daacb053fce4b84e75b15e704754fe606961f3bebe59758edc918b35eb34eb3",
+      "key": "astroagentbench:stereo_imaging-test-case_0003",
+      "metadata_stratum": {
+        "benchmark": "stereo_imaging",
+        "difficulty": "hard",
+        "split": "test"
+      },
+      "role": "diagnosis",
+      "task_id": "stereo_imaging-test-case_0003",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "ab19bc83d91eed0a82891310ce3988decc0c5c5a73d14dd622fc24671e1c9d34",
+      "assignment_rank_in_stratum": 2,
+      "case_sha256": "96e17d1251727efd2588718b65907fcdef013c996da8ae78c93481726205a124",
+      "content_sha256": "688a0fda6b80bc6b43bec6586d9f4ba70b527f3fd9af8c00ba312370f7e4700a",
+      "key": "astroagentbench:stereo_imaging-test-case_0004",
+      "metadata_stratum": {
+        "benchmark": "stereo_imaging",
+        "difficulty": "hard",
+        "split": "test"
+      },
+      "role": "heldout",
+      "task_id": "stereo_imaging-test-case_0004",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "8eac9555e2d7da82e6c45ccdba09d80b6763adfb8ec03f55a95cb061bf4b8485",
+      "assignment_rank_in_stratum": 1,
+      "case_sha256": "b45c1258ce172a276067fb84a3b4b72b4a3452f8bf44e05f909b9d34beefc801",
+      "content_sha256": "c6c636d9a373d29f247814c9606219c71c1aeccd5cd8a69802bfb07740938774",
+      "key": "astroagentbench:stereo_imaging-test-case_0005",
+      "metadata_stratum": {
+        "benchmark": "stereo_imaging",
+        "difficulty": "hard",
+        "split": "test"
+      },
+      "role": "heldout",
+      "task_id": "stereo_imaging-test-case_0005",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "16560961deccb1eaf93bcb67528fc2b8f0e489535e70ed39538ea9b8bc79b422",
+      "assignment_rank_in_stratum": 0,
+      "case_sha256": "bfb7fa71cea1bf237d2a05cd689841fc81d9a4152d43b39372db1838bff5a126",
+      "content_sha256": "daa5ae905141c2103f869fe6d5fab9f8f10d3238fe124ea3ce00a38c9485cda3",
+      "key": "astroagentbench:stereo_imaging-train-case_0001",
+      "metadata_stratum": {
+        "benchmark": "stereo_imaging",
+        "difficulty": "hard",
+        "split": "train"
+      },
+      "role": "heldout",
+      "task_id": "stereo_imaging-train-case_0001",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "838c9e6c175b41ffcc0cfc1233b849242d4603ea92d9bbc54fcc78bb1d56e5f6",
+      "assignment_rank_in_stratum": 5,
+      "case_sha256": "5870b6506161cf6c7cea461df48d34a55ec87396d45d9d3165a1e314d4c9a255",
+      "content_sha256": "03600fad6fbd18a0658eed6b36f54796f258aedc369ed622a8856311824c00ad",
+      "key": "astroagentbench:stereo_imaging-train-case_0002",
+      "metadata_stratum": {
+        "benchmark": "stereo_imaging",
+        "difficulty": "hard",
+        "split": "train"
+      },
+      "role": "diagnosis",
+      "task_id": "stereo_imaging-train-case_0002",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "41ad66fdf52e5be7f625b7b1ccd75c03291402e820614abd92a1c805e6638e64",
+      "assignment_rank_in_stratum": 2,
+      "case_sha256": "0cf92a2be58ac94758237e6d9988b5b0b644b2f660f9832c78a822b1f9dd5dec",
+      "content_sha256": "ae4a2ae158f8c0f0d366f36af837a48ce544284e1bb5d2e5baf5cfe45015d785",
+      "key": "astroagentbench:stereo_imaging-train-case_0003",
+      "metadata_stratum": {
+        "benchmark": "stereo_imaging",
+        "difficulty": "hard",
+        "split": "train"
+      },
+      "role": "heldout",
+      "task_id": "stereo_imaging-train-case_0003",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "e9cd25e7d9e83014831887b41a52d8dab101ed333c998d3f3205addab794e161",
+      "assignment_rank_in_stratum": 9,
+      "case_sha256": "c26950fba99cacfd90df21c44eae611a55cbb278f63849a0a9061c5b3a2ddbb7",
+      "content_sha256": "156a452eb2d881491ae8dc20357c385e305768a0579be27b1d478aa9e2f85e7a",
+      "key": "astroagentbench:stereo_imaging-train-case_0004",
+      "metadata_stratum": {
+        "benchmark": "stereo_imaging",
+        "difficulty": "hard",
+        "split": "train"
+      },
+      "role": "diagnosis",
+      "task_id": "stereo_imaging-train-case_0004",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "d55deed1a9c36ee4a790e1caaba8a9b6b8e709184dea3ff4c5ab9e0ceaf23931",
+      "assignment_rank_in_stratum": 8,
+      "case_sha256": "14dd1c129a44ccb8f3b902061b36f60503f9d420f007a16f90972804239b34b6",
+      "content_sha256": "b19476ea856c3bd49853fcaed0f4f95bb5c689b1508a8283ed0389ba68db760b",
+      "key": "astroagentbench:stereo_imaging-train-case_0005",
+      "metadata_stratum": {
+        "benchmark": "stereo_imaging",
+        "difficulty": "hard",
+        "split": "train"
+      },
+      "role": "diagnosis",
+      "task_id": "stereo_imaging-train-case_0005",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "606c378033c97ecbf22c6af89dffd13fd3d9e31737ff641ce90e049afcdf9760",
+      "assignment_rank_in_stratum": 4,
+      "case_sha256": "88fa0e9838a79c4498617316e0b39874e5ae04dc1801274a315ce7d4a8f3a43a",
+      "content_sha256": "4050e3e8a8d7771a6f0daa1aecadc830c4bb2f4152f7e3fe638f4d12b75915c3",
+      "key": "astroagentbench:stereo_imaging-train-case_0006",
+      "metadata_stratum": {
+        "benchmark": "stereo_imaging",
+        "difficulty": "hard",
+        "split": "train"
+      },
+      "role": "heldout",
+      "task_id": "stereo_imaging-train-case_0006",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "29413687c67da0ca77ae76e342f8b69ea7f7104fd7085c47f7679ae97b8d1927",
+      "assignment_rank_in_stratum": 1,
+      "case_sha256": "05a0985900d6dd9a70ae5102910a535e7ac13f15e56960d70007e264e9d24303",
+      "content_sha256": "51b11a4a143a494f373366977359692c6925c7de4504f539e91c0521e2a1549c",
+      "key": "astroagentbench:stereo_imaging-train-case_0007",
+      "metadata_stratum": {
+        "benchmark": "stereo_imaging",
+        "difficulty": "hard",
+        "split": "train"
+      },
+      "role": "heldout",
+      "task_id": "stereo_imaging-train-case_0007",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "a013d7b91967fcff2b2f216931eff51655a0a6060077d72854ec8095407f14a4",
+      "assignment_rank_in_stratum": 6,
+      "case_sha256": "e1a9c4a4aefd4b542c43e4f80c0ddd8cbf81f0c91cf7560c1b039ff1c40c76cf",
+      "content_sha256": "3de986999f405648bb2a8e783370a7e37e020e91b343976436db6c4901fdf915",
+      "key": "astroagentbench:stereo_imaging-train-case_0008",
+      "metadata_stratum": {
+        "benchmark": "stereo_imaging",
+        "difficulty": "hard",
+        "split": "train"
+      },
+      "role": "diagnosis",
+      "task_id": "stereo_imaging-train-case_0008",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "50a461ff2b72cc51c32b6a3d4f376537258fd1e281fe529cd33755d8c42d95d9",
+      "assignment_rank_in_stratum": 3,
+      "case_sha256": "09542c05802661345dfd36ac9a4436250733e0e59b099f1429570b0cb5c9437a",
+      "content_sha256": "9c1c55cd71bfd2a5bbcda93cb7ecffe1a43043b03b72f38a87dd9aa17bc61030",
+      "key": "astroagentbench:stereo_imaging-train-case_0009",
+      "metadata_stratum": {
+        "benchmark": "stereo_imaging",
+        "difficulty": "hard",
+        "split": "train"
+      },
+      "role": "heldout",
+      "task_id": "stereo_imaging-train-case_0009",
+      "training_allowed": false
+    },
+    {
+      "assignment_hash": "b18b6d487a9339a6486ed135e21d52224b6b91e5b9ed0c07a6b3e82fdd1f0e6f",
+      "assignment_rank_in_stratum": 7,
+      "case_sha256": "21990ffe8395c437bf32aa037192e9c81f41eae3c816e3b383b4b56aae304b4c",
+      "content_sha256": "99b0142af7dd986831d4657ca990d64bb5efc409634c0d98b1f3cb789840aaad",
+      "key": "astroagentbench:stereo_imaging-train-case_0010",
+      "metadata_stratum": {
+        "benchmark": "stereo_imaging",
+        "difficulty": "hard",
+        "split": "train"
+      },
+      "role": "diagnosis",
+      "task_id": "stereo_imaging-train-case_0010",
+      "training_allowed": false
+    }
+  ]
+}
