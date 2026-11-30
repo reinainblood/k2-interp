@@ -21,6 +21,8 @@ function limit is handled by optimizer/data checkpoints and resumption.
 
 - Rank-16 LoRA on all 244 attention q/k/v/o projections, alpha 32, dropout 0.
 - BF16 frozen base weights; activation checkpointing with the non-reentrant path.
+- Checkpointed 1,024-token chunks for causal cross-entropy, avoiding a single
+  full-vocabulary FP32 allocation while preserving the native loss value.
 - AdamW: learning rate 3e-4, betas 0.9/0.95, weight decay 0.06, clip 1.0.
 - Cosine schedule to 10% of peak with 30 warmup steps.
 - Batches bounded at 32,768 input tokens; response-only loss.
