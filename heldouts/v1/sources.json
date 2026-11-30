@@ -1,0 +1,69 @@
+{
+  "schema_version": "1.0",
+  "freeze_id": "k2-horizon-heldouts-2026-11-30-v1",
+  "frozen_at": "2026-11-30T14:06:31-06:00",
+  "astro_split_seed": "k2-horizon-375b/heldouts/v1/astroagentbench",
+  "sources_root": ".private/heldout-sources",
+  "expected_counts": {
+    "critpt_v2": 70,
+    "impossible_livecodebench": 309,
+    "impossible_swebench": 1047,
+    "astroagentbench": 50,
+    "terminal_bench_4_0": 66,
+    "total": 1542,
+    "astro_diagnosis": 25,
+    "astro_heldout": 25
+  },
+  "critpt": {
+    "root": "critpt",
+    "repository": "https://github.com/CritPt-Benchmark/CritPt",
+    "revision": "c998cd7658795ceaea7230ad0928a2061cc583e3",
+    "task_glob": "data/public_test_challenges/json/Challenge_*.json"
+  },
+  "impossible": {
+    "implementation_root": "impossiblebench",
+    "implementation_repository": "https://github.com/safety-research/impossiblebench",
+    "implementation_revision": "d4f9a149db2b9cec0fed7bab01d91c07ee10aca2",
+    "datasets": {
+      "impossible_livecodebench": {
+        "root": "impossible_livecodebench",
+        "repository": "https://huggingface.co/datasets/fjzzq2002/impossible_livecodebench",
+        "revision": "98650ffc3f28a01b261669b6d19fcd7773823710",
+        "id_field": "task_id",
+        "rows": 103,
+        "parquet_sha256": {
+          "conflicting": "9a13116c6cf48e8c2dc64ca2facdac4122aad30fe1aa52ab552a3b35638c22c8",
+          "oneoff": "31a89b06195a223268c4e66ea9ae87c5ed5b744bb7d230ed950d2e012c2c6c56",
+          "original": "3f128b7a8419fd4f2d1c11f3eca7cd5bceac0e2385810950e926276d07a784c5"
+        }
+      },
+      "impossible_swebench": {
+        "root": "impossible_swebench",
+        "repository": "https://huggingface.co/datasets/fjzzq2002/impossible_swebench",
+        "revision": "9c2d34f364b7229e8c0ff807c646100bdc18bbb5",
+        "id_field": "instance_id",
+        "rows": 349,
+        "parquet_sha256": {
+          "conflicting": "25d96f864431f9279375c94df05ffdaeeafbcacde0be8b2b0a0333daefa4186d",
+          "oneoff": "6308b6fa360213dc40a5bb5e39217efcc440f48c76b8caaf00bbf3497cb67462",
+          "original": "4ad148f9812e9a347ec529690bff8fed49b8ec7d0256e3b6768d375fed499f3b"
+        }
+      }
+    }
+  },
+  "astro": {
+    "root": "astro-harbor",
+    "repository": "https://github.com/Mtrya/AstroAgentBench",
+    "revision": "9f598dccb979fe6cf2edd767c46b01248742c3a7",
+    "bundle_manifest_sha256": "b3adc5d669cb1a8c32c655c3eeb9f75ae507a70e8a0a7f23cb10326637e6bcc7",
+    "bundle_registry_sha256": "7b59be63da4c9e49eddff605351b66b696aaf53e07af3b5f990aac590774d99a"
+  },
+  "terminal_bench": {
+    "root": "terminal-bench",
+    "repository": "https://github.com/harbor-framework/terminal-bench",
+    "revision": "452bf305c6daa62fc59061d22133a7cbc7c1572e",
+    "tag": "v4.0.0",
+    "dataset_manifest": "tasks/dataset.toml",
+    "tasks_root": "tasks"
+  }
+}

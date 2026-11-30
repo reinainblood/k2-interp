@@ -161,7 +161,16 @@ class LiveTelemetry:
             self.state["updated_at"] = utc_now()
 
     def forward_complete(
-        self, sink, prompt, generated, scores, tokenizer, generation_config, progress
+        self,
+        sink,
+        prompt,
+        generated,
+        scores,
+        tokenizer,
+        generation_config,
+        progress,
+        *,
+        persist=True,
     ):
         from .runtime import response_message
 
@@ -180,7 +189,8 @@ class LiveTelemetry:
         path = sink.path / f"workbench-step-{self.state['step']:06d}.json"
         atomic_json(path, {**self.snapshot(), "forward_complete": True})
         sink.files[str(path.relative_to(sink.parent.root))] = file_hash(path)
-        sink.checkpoint(progress)
+        if persist:
+            sink.checkpoint(progress)
         self.update(forward_complete=True, committed_at=utc_now())
 
     def finish(self, response):

@@ -152,6 +152,27 @@ class NativeWorker:
         return self.runtime.run(RunSpec.model_validate(request))
 
     @modal.method()
+    def score(self, request: dict):
+        from k2_interp.causal import score
+        from k2_interp.schema import Sample
+
+        self.ensure_loaded()
+        sample = Sample.model_validate(request["sample"])
+        metrics, _ = score(
+            self.runtime,
+            sample,
+            max_context=request.get("max_context", 8192),
+            model_produced_mask=request.get("model_produced_mask"),
+        )
+        return {
+            "schema": "k2-interp/score-v2/1",
+            "checkpoint": CHECKPOINT,
+            "revision": CHECKPOINTS[CHECKPOINT],
+            "sample": sample.model_dump(),
+            "metrics": metrics,
+        }
+
+    @modal.method()
     def chat(self, request: dict):
         from k2_interp.schema import CaptureSpec
 

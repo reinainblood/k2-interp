@@ -88,6 +88,7 @@ class Sample(Contract):
     input_ids: list[int] | None = None
     continuation_ids: list[int] | None = None
     continuation: str | None = None
+    continuation_loss_mask: list[bool] | None = None
     labels: dict[str, str | int | float | bool] = Field(default_factory=dict)
     template_group: str = "unspecified"
     split: Literal["train", "validation", "test", "exploratory"] = "exploratory"
@@ -112,6 +113,15 @@ class Sample(Contract):
             not self.continuation_ids or min(self.continuation_ids) < 0
         ):
             raise ValueError("continuation_ids must be nonempty and nonnegative")
+        if self.continuation_loss_mask is not None:
+            if self.continuation is None and self.continuation_ids is None:
+                raise ValueError("continuation_loss_mask requires a continuation")
+            if self.continuation_ids is not None and len(self.continuation_loss_mask) != len(
+                self.continuation_ids
+            ):
+                raise ValueError("continuation_loss_mask must align with continuation_ids")
+            if not any(self.continuation_loss_mask):
+                raise ValueError("continuation_loss_mask must select at least one token")
         if self.continuation == "":
             raise ValueError("Empty continuation")
         return self
@@ -123,6 +133,9 @@ class RunSpec(Contract):
     samples: list[Sample] = Field(min_length=1)
     capture: CaptureSpec = Field(default_factory=CaptureSpec)
     generation: GenerationSpec = Field(default_factory=GenerationSpec)
+    replay_chunk_tokens: int = Field(default=8192, ge=1)
+    progress_every_tokens: int = Field(default=32, ge=1)
+    progress_every_seconds: float = Field(default=5.0, gt=0)
     max_context: int = Field(default=8192, ge=2, le=524288)
     max_seconds: int = Field(default=3600, ge=1, le=86400)
     protocol: dict[str, Any] = Field(default_factory=dict)

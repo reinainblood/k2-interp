@@ -92,7 +92,7 @@ def test_generation_positions_teacher_forcing_and_resume(native_model, tokenizer
     receipt = runtime.run(spec)
     result_path = tmp_path / "test-run" / receipt["samples"]["sample"]["attempt"] / "result.json"
     result = json.loads(result_path.read_text())
-    # Cached incremental likelihoods match a single full forward with the same prefix.
+    # Full-context replay likelihoods match a single full forward with the same prefix.
     full = native_model(torch.tensor([[4, 5, 6, 7, 8]])).logits[0].log_softmax(-1)
     assert result["output_logprobs"] == pytest.approx(
         [float(full[2, 7]), float(full[3, 8])], abs=1e-5
