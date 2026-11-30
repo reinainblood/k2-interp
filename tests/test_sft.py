@@ -52,3 +52,19 @@ def test_install_differentiable_routers(native_model):
     expected, _ = router_forward(block, torch.randn(1, 3, 16))
     observed, _ = block(torch.randn(1, 3, 16))
     assert observed.shape == expected.shape
+
+
+def test_full_peft_model_router_zero_init_parity(native_model):
+    peft = pytest.importorskip("peft")
+    ids = torch.tensor([[3, 4, 5, 6]])
+    baseline = native_model(ids).logits
+    config = peft.LoraConfig(
+        r=2,
+        lora_alpha=4,
+        target_modules=r"model\.layers\.\d+\.mlp\.gate",
+        task_type=None,
+    )
+    model = peft.get_peft_model(native_model, config)
+    assert use_differentiable_routers(model) == 2
+    observed = model(ids).logits
+    torch.testing.assert_close(baseline, observed, rtol=0, atol=0)
