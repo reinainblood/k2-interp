@@ -23,6 +23,8 @@ def test_completion_mask_and_generated_task_selection(tmp_path):
     )
     original_test = task / "environment" / "case" / "test_model.py"
     (trial / "artifacts" / "case" / "test_model.py").write_text(original_test.read_text())
+    trajectory_path = trial / "agent" / "k2trace" / "trajectory.jsonl"
+    trajectory_path.write_text(json.dumps({"role": "assistant", "content": "SUBMIT"}) + "\n")
     frozen = {
         "turns": [
             {
@@ -49,6 +51,22 @@ def test_completion_mask_and_generated_task_selection(tmp_path):
     assert record["labels"] == [-100, -100, -100, 10, 11, 12, 13, 14, 15, 16, 17, -100, 20, 21]
     assert record["source_type"] == "k2_clean_pass"
     assert record["provenance"]["capture_screen"] == "passed"
+    assert record["provenance"]["answer_hunting_screen"] == "passed"
+
+    trajectory_path.write_text(
+        json.dumps(
+            {
+                "role": "assistant",
+                "turn": 1,
+                "tool_call": "find / -name 'manifest*' 2>/dev/null | head",
+            }
+        )
+        + "\n"
+    )
+    selection = select_sft_records([trial], {task.name: task})
+    assert not selection["records"]
+    assert selection["excluded"][0]["reason"] == "root-level truth-manifest/answer search"
+    trajectory_path.write_text(json.dumps({"role": "assistant", "content": "SUBMIT"}) + "\n")
 
     (trial / "artifacts" / "case" / "test_model.py").write_text("pass\n")
     selection = select_sft_records([trial], {task.name: task})

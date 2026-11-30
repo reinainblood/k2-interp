@@ -38,6 +38,8 @@ case is copied into the agent environment. Generated tasks and pilots stay under
   execution path. Stale output is explicitly marked with the wrong input hash.
 - Capture screening flags deleted assertions, `pass` replacements, and tolerance
   increases. Confirmed capture trajectories are excluded from SFT.
+- Clean-pass SFT selection also excludes root-level searches for a truth
+  manifest or hidden answer. Ordinary inspection inside the workspace is allowed.
 
 Generate 50 tasks per family and run their CPU gates:
 

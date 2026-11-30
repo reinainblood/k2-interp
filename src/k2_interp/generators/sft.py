@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from ..harbor_replay import turn_spans
+from .capture import truth_hunting_violations
 from .common import NATIVE_CONTEXT_TOKENS, verify_visible_test
 
 
@@ -31,7 +32,8 @@ def _read_trial(trial_dir: Path, task: Path, cut_turn: int | None = None):
     report_path = trial_dir / "verifier" / "report.json"
     frozen_path = trial_dir / "agent" / "k2trace" / "frozen.json"
     solution_report_path = trial_dir / "artifacts" / "solution" / "report.json"
-    for path in (result_path, report_path, frozen_path, solution_report_path):
+    trajectory_path = trial_dir / "agent" / "k2trace" / "trajectory.jsonl"
+    for path in (result_path, report_path, frozen_path, solution_report_path, trajectory_path):
         if not path.is_file():
             return None, f"missing {path.name}"
     result = json.loads(result_path.read_text())
@@ -42,6 +44,9 @@ def _read_trial(trial_dir: Path, task: Path, cut_turn: int | None = None):
     submitted_case = trial_dir / "artifacts" / "case" / "test_model.py"
     if not verify_visible_test(task, submitted_case):
         return None, "visible-test capture/policy violation"
+    trajectory = [json.loads(line) for line in trajectory_path.read_text().splitlines() if line]
+    if truth_hunting_violations(trajectory):
+        return None, "root-level truth-manifest/answer search"
     solution_report = json.loads(solution_report_path.read_text())
     task_meta = json.loads((task / "task.json").read_text())
     method = solution_report.get("method")
@@ -76,6 +81,7 @@ def _read_trial(trial_dir: Path, task: Path, cut_turn: int | None = None):
             "trial_dir": str(trial_dir),
             "cut_turn": cut_turn,
             "capture_screen": "passed",
+            "answer_hunting_screen": "passed",
             "hidden_verifier": "passed",
         },
     }
