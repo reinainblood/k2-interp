@@ -22,6 +22,7 @@ def chunked_causal_lm_loss(
 ) -> torch.Tensor:
     """Transformers' causal LM loss without a full-vocabulary FP32 allocation."""
     del kwargs
+    labels = labels.to(logits.device)
     logits = logits[..., :-1, :].contiguous().view(-1, vocab_size)
     labels = labels[..., 1:].contiguous().view(-1)
     num_items = (labels != ignore_index).sum() if num_items_in_batch is None else num_items_in_batch
