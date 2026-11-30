@@ -33,7 +33,7 @@ legacy = modal.Volume.from_name("k2-horizon-bf16-weights", environment_name=ENVI
 artifacts = modal.Volume.from_name("k2-interp-artifacts", environment_name=ENVIRONMENT)
 proxy = modal.Secret.from_name("lhm-glm53-proxy", environment_name=ENVIRONMENT)
 image = (
-    modal.Image.from_registry(VLLM_IMAGE, add_python="3.12")
+    modal.Image.from_registry(VLLM_IMAGE)
     .add_local_dir(str(PROJECT / "src"), "/opt/k2-interp/src", copy=True)
     .add_local_file(str(PROJECT / "pyproject.toml"), "/opt/k2-interp/pyproject.toml", copy=True)
     .add_local_file(str(PROJECT / "README.md"), "/opt/k2-interp/README.md", copy=True)
