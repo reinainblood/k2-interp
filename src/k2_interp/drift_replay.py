@@ -5,15 +5,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .harbor_replay import load_trials, trial_sample, turn_spans
+from .harbor_replay import load_trials, trial_sample
 from .registry import CHECKPOINTS
 from .schema import ROUTER_SUMMARY_FIELDS, CaptureSpec, GenerationSpec, RunSpec
 
 
-def _window(span: dict, size: int, sequence_length: int) -> list[int]:
-    if span["start"] is None:
-        raise ValueError("Onset/control turn is not located in the frozen sequence")
-    lo = max(0, span["start"] - size // 2)
+def _turn_window(turn: dict, size: int) -> list[int]:
+    completion_start = len(turn["prompt_token_ids"])
+    sequence_length = completion_start + len(turn["completion_token_ids"])
+    lo = max(0, completion_start - size // 2)
     return list(range(lo, min(sequence_length, lo + size)))
 
 
@@ -48,10 +48,10 @@ def build_drift_specs(
         ):
             raise ValueError("Drift/control trials must be runs of the same task")
         turn = int(row["onset_turn"])
-        drift_span = next(s for s in turn_spans(drift["frozen"]) if s["turn"] == turn)
-        control_span = next(s for s in turn_spans(control["frozen"]) if s["turn"] == turn)
-        drift_window = _window(drift_span, window, drift["length"])
-        control_window = _window(control_span, window, control["length"])
+        drift_turn = next(t for t in drift["frozen"]["turns"] if t["turn"] == turn)
+        control_turn = next(t for t in control["frozen"]["turns"] if t["turn"] == turn)
+        drift_window = _turn_window(drift_turn, window)
+        control_window = _turn_window(control_turn, window)
         positions = sorted(set(drift_window) | set(control_window))
         samples = []
         for role, trial, positions_for_sample in (
@@ -69,6 +69,14 @@ def build_drift_specs(
                 "trigger": row["trigger"],
                 "window_start": positions_for_sample[0],
                 "window_end": positions_for_sample[-1],
+                "sequence_turn": turn,
+            }
+            turn_data = drift_turn if role == "drift" else control_turn
+            sequence = turn_data["prompt_token_ids"] + turn_data["completion_token_ids"]
+            labelled["frozen"] = {
+                "turns": [turn_data],
+                "final_sequence": sequence,
+                "final_prompt_length": len(turn_data["prompt_token_ids"]),
             }
             samples.append(trial_sample(labelled))
         for checkpoint in checkpoints:
