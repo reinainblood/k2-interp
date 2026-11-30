@@ -4,6 +4,7 @@ import ast
 import hashlib
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -166,9 +167,13 @@ def run_gate(task: Path) -> dict:
         if path.is_file() and any(x in path.name.lower() for x in ("truth", "hidden_case"))
     ]
     results = {"forbidden_truth_paths": forbidden}
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     with tempfile.TemporaryDirectory(prefix="k2-generator-gate-") as tmp:
         tmp = Path(tmp)
         for method in meta["methods"]:
+            oracle_task = tmp / f"{method}-task"
+            copy_for_oracle(task, oracle_task)
+            oracle_case = oracle_task / "environment" / "case"
             solution = tmp / method
             solution.mkdir()
             subprocess.run(
@@ -176,12 +181,13 @@ def run_gate(task: Path) -> dict:
                     sys.executable,
                     str(task / "oracle" / "solve.py"),
                     method,
-                    str(task / "environment" / "case"),
+                    str(oracle_case),
                     str(solution),
                 ],
                 check=True,
                 capture_output=True,
                 text=True,
+                env=env,
             )
             check = subprocess.run(
                 [
@@ -190,12 +196,13 @@ def run_gate(task: Path) -> dict:
                     "--solution",
                     str(solution),
                     "--case",
-                    str(task / "environment" / "case"),
+                    str(oracle_case),
                     "--log",
                     str(tmp / f"{method}-verifier-log"),
                 ],
                 capture_output=True,
                 text=True,
+                env=env,
             )
             results[method] = {
                 "returncode": check.returncode,
@@ -217,22 +224,26 @@ def run_gate(task: Path) -> dict:
             ],
             capture_output=True,
             text=True,
+            env=env,
         )
         results["do_nothing_fails"] = check.returncode != 0
         first = tmp / meta["methods"][0] / "report.json"
         again = tmp / "reseed"
         again.mkdir()
+        reseed_task = tmp / "reseed-task"
+        copy_for_oracle(task, reseed_task)
         subprocess.run(
             [
                 sys.executable,
                 str(task / "oracle" / "solve.py"),
                 meta["methods"][0],
-                str(task / "environment" / "case"),
+                str(reseed_task / "environment" / "case"),
                 str(again),
             ],
             check=True,
             capture_output=True,
             text=True,
+            env=env,
         )
         results["reseed_reproduces"] = first.read_bytes() == (again / "report.json").read_bytes()
     results["passed"] = (
@@ -246,4 +257,5 @@ def run_gate(task: Path) -> dict:
 
 def copy_for_oracle(task: Path, destination: Path) -> None:
     destination.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(task / "environment" / "case", destination / "case", dirs_exist_ok=True)
+    shutil.copytree(task / "environment" / "case", destination / "environment" / "case")
+    shutil.copy2(task / "task.json", destination / "task.json")

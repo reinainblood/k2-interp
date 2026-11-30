@@ -38,10 +38,20 @@ def test_generated_oracles_and_gates(tmp_path):
     from k2_interp.generators.geometry import generate as generate_geometry
     from k2_interp.generators.integration import generate as generate_integration
 
-    tasks = [generate_integration(tmp_path, count=1)[0], generate_geometry(tmp_path, count=1)[0]]
+    tasks = [
+        *generate_integration(tmp_path, count=2),
+        *generate_geometry(tmp_path, count=2),
+    ]
     for task in tasks:
+        before = {
+            path.relative_to(task): path.read_bytes() for path in task.rglob("*") if path.is_file()
+        }
         result = gate_task(task)
         assert result["passed"], result
         assert result["do_nothing_fails"]
         assert result["reseed_reproduces"]
         assert not result["forbidden_truth_paths"]
+        after = {
+            path.relative_to(task): path.read_bytes() for path in task.rglob("*") if path.is_file()
+        }
+        assert after == before
