@@ -1,6 +1,14 @@
 import json
+from types import SimpleNamespace
 
-from k2_interp.critpt import extract_code, load_inputs, resume_state, run_task, turn_payloads
+from k2_interp.critpt import (
+    extract_code,
+    load_inputs,
+    post_with_redirects,
+    resume_state,
+    run_task,
+    turn_payloads,
+)
 
 
 def test_turn_payloads_preserve_required_empty_thinking_field(tmp_path):
@@ -57,6 +65,51 @@ def test_resume_includes_cached_token_and_timing_totals(tmp_path):
     completed, totals = resume_state(path)
     assert completed == {("p1", 7)}
     assert totals == {"complete": 1, "error": 0, "output_tokens": 100, "seconds": 4.0}
+
+
+def test_result_polling_is_time_bounded_instead_of_redirect_counted(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr("k2_interp.critpt.time.sleep", sleeps.append)
+
+    class Client:
+        polls = 0
+
+        def post(self, url, json):
+            return self.get(url)
+
+        def get(self, url):
+            self.polls += 1
+            if self.polls <= 12:
+                return SimpleNamespace(
+                    status_code=302,
+                    headers={"location": url},
+                    url=url,
+                )
+            return SimpleNamespace(
+                status_code=200,
+                headers={},
+                url=url,
+                text="",
+                json=lambda: {
+                    "id": "chatcmpl-test",
+                    "model": "sft_3_1500",
+                    "prompt_token_ids": [1],
+                    "choices": [
+                        {
+                            "message": {"role": "assistant", "content": "done"},
+                            "token_ids": [2],
+                            "logprobs": {"content": [{"token": "2", "logprob": -0.1}]},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                },
+            )
+
+    client = Client()
+    result = post_with_redirects(client, "https://example.modal.run", {})
+    assert client.polls == 13
+    assert sleeps == [1.0] * 12
+    assert result["choices"][0]["token_ids"] == [2]
 
 
 def test_turn2_includes_empty_reasoning_content(monkeypatch):

@@ -58,15 +58,20 @@ def extract_code(text: str) -> str:
 
 def post_with_redirects(client: httpx.Client, base_url: str, payload: dict) -> dict:
     response = client.post(base_url + "/v1/chat/completions", json=payload)
-    redirects = 0
+    deadline = time.monotonic() + 3600
     while response.status_code in (301, 302, 303, 307, 308):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Timed out polling the vLLM result")
         destination = urljoin(str(response.url), response.headers["location"])
         if urlsplit(destination).netloc != urlsplit(base_url).netloc:
             raise RuntimeError("Refusing cross-origin result-poll redirect")
+        try:
+            delay = max(0.1, float(response.headers.get("Retry-After", "1")))
+        except ValueError:
+            delay = 1.0
+        time.sleep(min(delay, remaining))
         response = client.get(destination)
-        redirects += 1
-        if redirects > 10:
-            raise RuntimeError("Too many result-poll redirects")
     if response.status_code != 200:
         raise RuntimeError(f"vLLM returned HTTP {response.status_code}: {response.text[:500]}")
     return normalize_vllm_response(response.json(), "sft_3_1500")
