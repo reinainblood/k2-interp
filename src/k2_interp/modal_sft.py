@@ -281,7 +281,11 @@ def train_attention(config: dict):
         betas=(0.9, 0.95),
         weight_decay=0.06,
     )
-    max_steps = min(config.get("max_steps") or manifest["steps"], manifest["steps"])
+    batch_offset = config.get("batch_offset", 0)
+    if not 0 <= batch_offset < manifest["steps"]:
+        raise ValueError("batch_offset is outside the prepared data")
+    requested_steps = config.get("max_steps") or manifest["steps"] - batch_offset
+    max_steps = min(batch_offset + requested_steps, manifest["steps"])
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda(max_steps, warmup=30))
     latest_path = output / "latest.json"
     latest = json.loads(latest_path.read_text()) if latest_path.exists() else None
@@ -294,7 +298,7 @@ def train_attention(config: dict):
         )
         optimizer.load_state_dict(torch.load(checkpoint / "optimizer.pt", weights_only=False))
         scheduler.load_state_dict(torch.load(checkpoint / "scheduler.pt", weights_only=False))
-    next_batch = latest["next_batch"] if latest else 0
+    next_batch = latest["next_batch"] if latest else batch_offset
     tokens_seen = latest["tokens_seen"] if latest else 0
     loss_tokens_seen = latest["loss_tokens_seen"] if latest else 0
     log_path = output / "steps.jsonl"
