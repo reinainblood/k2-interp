@@ -39,10 +39,13 @@ harbor run -p tasks -a k2_interp.harbor:K2Agent \
 harbor agent schema k2_interp.harbor:K2Agent    # every option and its default
 ```
 
-The chat endpoint has no native tool calling, so the protocol is text: at most
-one fenced `bash` block per assistant turn, executed in the container, with
-stdout and stderr returned as the next user message (truncated to
-`output_chars`). The run ends when the assistant writes the submit token
+The reference chat endpoint uses text: at most one fenced `bash` block per
+assistant turn, executed in the container, with stdout and stderr returned as
+the next user message (truncated to `output_chars`). With `backend=vllm`, the
+adapter also advertises an `exec` function and returns structured `role=tool`
+results keyed by each call ID. Valid `exec`/shell calls execute; malformed JSON,
+missing commands, duplicate IDs, and unsupported tools are returned as protocol
+errors without being executed or rewritten. The run ends when the assistant writes the submit token
 (default `SUBMIT`) on its own line, after `max_turns`, after `max_idle_turns`
 consecutive turns with neither a block nor the token, or at Harbor's timeout.
 
