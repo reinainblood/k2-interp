@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -246,6 +247,31 @@ def test_loop_awaits_async_transport(tmp_path):
     result = asyncio.run(loop.run("Solve the case."))
     assert result.stop == "submitted"
     assert result.turns == 1
+
+
+def test_sync_transport_does_not_block_harbor_event_loop(tmp_path):
+    async def scenario():
+        entered = threading.Event()
+        release = threading.Event()
+
+        class BlockingServer(FakeServer):
+            def __call__(self, messages):
+                entered.set()
+                assert release.wait(timeout=2), "sync transport was never released"
+                return super().__call__(messages)
+
+        async def execute(command):
+            return ExecOutcome("ok", "", 0)
+
+        loop = AgentLoop(BlockingServer(["SUBMIT"]), execute, tmp_path / "k2trace")
+        task = asyncio.create_task(loop.run("Solve the case."))
+        assert await asyncio.to_thread(entered.wait, 1)
+        assert not task.done()
+        release.set()
+        result = await task
+        assert result.stop == "submitted"
+
+    asyncio.run(scenario())
 
 
 def test_loop_idle_nudge_and_stop(tmp_path):

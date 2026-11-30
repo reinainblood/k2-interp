@@ -31,6 +31,7 @@ as one idle turn; ``max_idle_turns`` idle turns in a row end the run.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import os
@@ -45,7 +46,7 @@ from typing import Any
 
 from .registry import CHECKPOINTS
 
-ADAPTER_VERSION = "0.3.0"
+ADAPTER_VERSION = "0.3.1"
 TRACE_DIR = "k2trace"
 SUBMIT_TOKEN = "SUBMIT"
 FENCE = re.compile(r"```(?:bash|sh|shell)\s*\n(.*?)```", re.DOTALL)
@@ -332,7 +333,9 @@ class AgentLoop:
             log.write(json.dumps({"turn": 0, "role": "user", "content": instruction}) + "\n")
             for turn in range(1, s.max_turns + 1):
                 started = time.time()
-                response = self.chat(messages)
+                # Harbor runs trials in one event loop. A synchronous HTTP/Modal
+                # transport must not block every other trial awaiting generation.
+                response = await asyncio.to_thread(self.chat, messages)
                 if inspect.isawaitable(response):
                     response = await response
                 block = response["k2_interp"]
