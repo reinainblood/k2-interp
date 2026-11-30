@@ -23,6 +23,7 @@ dependencies = [
 [project.optional-dependencies]
 modal = ["modal==1.5.5", "fastapi>=0.115,<1", "uvicorn>=0.34,<1"]
 inspect = ["inspect-ai==0.3.286"]
+train = ["peft==0.22.0", "datasets==5.2.0"]
 dev = ["pytest>=8,<10", "ruff>=0.12", "httpx>=0.28", "build>=1.2"]
 
 [project.scripts]

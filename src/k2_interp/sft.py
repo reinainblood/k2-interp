@@ -1,0 +1,126 @@
+"""SFT data masks and training-safe native router adapters."""
+
+from __future__ import annotations
+
+import hashlib
+from typing import Any
+
+import torch
+import torch.nn.functional as F
+
+
+def split_prompt_response(text: str) -> tuple[str, str]:
+    """Split only released records with an explicit response boundary."""
+    for separator in ("\n\n***\n", "\nA:"):
+        if separator in text:
+            prefix, response = text.split(separator, 1)
+            prefix += separator
+            if prefix.strip() and response.strip():
+                return prefix, response
+    raise ValueError("No unambiguous prompt/response boundary")
+
+
+def encode_response_only(tokenizer, text: str, *, max_tokens: int = 8192) -> dict[str, Any]:
+    """Tokenize a released SFT record and mask everything before its response."""
+    prefix, _ = split_prompt_response(text)
+    full_ids = tokenizer.encode(text, add_special_tokens=True)
+    prefix_ids = tokenizer.encode(prefix, add_special_tokens=True)
+    if full_ids[: len(prefix_ids)] != prefix_ids:
+        raise ValueError("Prompt boundary is not token-aligned")
+    eos = getattr(tokenizer, "eos_token_id", None)
+    if eos is not None and (not full_ids or full_ids[-1] != eos):
+        full_ids.append(eos)
+    labels = [-100] * len(prefix_ids) + full_ids[len(prefix_ids) :]
+    if len(full_ids) > max_tokens or len(full_ids) == len(prefix_ids):
+        raise ValueError("Record is overlong or has no response tokens")
+    return {
+        "input_ids": full_ids,
+        "labels": labels,
+        "text_sha256": hashlib.sha256(text.encode()).hexdigest(),
+    }
+
+
+def pack_documents(documents: list[dict], *, max_tokens: int = 32768) -> list[dict]:
+    """Length-sort and pack whole documents without cross-document attention."""
+    batches = []
+    current = []
+    current_tokens = 0
+    for document in sorted(documents, key=lambda item: len(item["input_ids"])):
+        length = len(document["input_ids"])
+        padded = max(length, max((len(x["input_ids"]) for x in current), default=0))
+        if current and (
+            current_tokens + length > max_tokens or padded * (len(current) + 1) > max_tokens
+        ):
+            batches.append(make_batch(current))
+            current, current_tokens = [], 0
+        current.append(document)
+        current_tokens += length
+    if current:
+        batches.append(make_batch(current))
+    return batches
+
+
+def make_batch(documents: list[dict]) -> dict:
+    return {
+        "documents": documents,
+        "lengths": [len(x["input_ids"]) for x in documents],
+        "tokens": sum(len(x["input_ids"]) for x in documents),
+        "loss_tokens": sum(sum(label != -100 for label in x["labels"]) for x in documents),
+    }
+
+
+def router_forward(block, hidden_states: torch.Tensor) -> torch.Tensor:
+    """Native K2 MoE forward, except the router goes through its PEFT wrapper.
+
+    Upstream calls ``F.linear(..., block.gate.weight)`` directly, so a LoRA
+    wrapper on ``block.gate`` otherwise receives no gradient. At zero adapter
+    initialization this is exactly the native computation.
+    """
+    residuals = hidden_states
+    batch_size, sequence_length, hidden_dim = hidden_states.shape
+    hidden_states = hidden_states.view(-1, hidden_dim)
+    router_logits = block.gate(hidden_states)
+    if block.router_score_func == "softmax":
+        routing_weights = F.softmax(router_logits, dim=1, dtype=torch.float)
+    else:
+        assert block.router_score_func == "sigmoid"
+        routing_weights = F.sigmoid(router_logits.to(torch.float32))
+    routing_weights_for_choice = routing_weights
+    if block.gate.bias is not None:
+        routing_weights_for_choice = routing_weights + block.gate.bias.to(routing_weights.dtype)
+    _, selected_experts = torch.topk(routing_weights_for_choice, block.top_k, dim=-1)
+    routing_weights = torch.gather(routing_weights, dim=-1, index=selected_experts)
+    if block.norm_topk_prob:
+        routing_weights = routing_weights / routing_weights.sum(dim=-1, keepdim=True)
+    routing_weights = (routing_weights * block.router_scaling_factor).to(hidden_states.dtype)
+    final_hidden_states = torch.zeros(
+        (batch_size * sequence_length, hidden_dim),
+        dtype=hidden_states.dtype,
+        device=hidden_states.device,
+    )
+    expert_mask = F.one_hot(selected_experts, num_classes=block.num_experts).permute(2, 1, 0)
+    expert_hit = torch.greater(expert_mask.sum(dim=(-1, -2)), 0).nonzero()
+    for expert_idx in expert_hit:
+        expert_layer = block.experts[expert_idx]
+        idx, top_x = torch.where(expert_mask[expert_idx].squeeze(0))
+        current_state = hidden_states[None, top_x].reshape(-1, hidden_dim)
+        current_hidden_states = expert_layer(current_state) * routing_weights[top_x, idx, None]
+        final_hidden_states.index_add_(0, top_x, current_hidden_states.to(hidden_states.dtype))
+    final_hidden_states = final_hidden_states.reshape(batch_size, sequence_length, hidden_dim)
+    if block.num_shared_experts > 0:
+        final_hidden_states = final_hidden_states + block.shared_experts(residuals)
+    return final_hidden_states, router_logits
+
+
+def use_differentiable_routers(model) -> int:
+    """Install the PEFT-aware native forward on every sparse MoE block."""
+    import types
+
+    base = model.get_base_model() if hasattr(model, "get_base_model") else model
+    count = 0
+    for layer in base.model.layers:
+        block = layer.mlp
+        if hasattr(block, "experts"):
+            block.forward = types.MethodType(router_forward, block)
+            count += 1
+    return count

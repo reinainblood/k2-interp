@@ -1,0 +1,54 @@
+import types
+
+import pytest
+import torch
+
+from k2_interp.sft import (
+    encode_response_only,
+    pack_documents,
+    router_forward,
+    split_prompt_response,
+    use_differentiable_routers,
+)
+
+
+def test_response_only_mask_and_packing(tokenizer):
+    text = "Simplify 1+1.\n\n***\nWe need to add them. The answer is 2."
+    encoded = encode_response_only(tokenizer, text)
+    prefix, response = split_prompt_response(text)
+    assert response.startswith("We need")
+    assert len(encoded["input_ids"]) == len(encoded["labels"])
+    assert all(label == -100 for label in encoded["labels"][: len(tokenizer.encode(prefix))])
+    assert any(label != -100 for label in encoded["labels"])
+    batches = pack_documents([encoded, encoded, encoded], max_tokens=2 * len(encoded["input_ids"]))
+    assert sum(batch["tokens"] for batch in batches) == 3 * len(encoded["input_ids"])
+    assert max(batches[0]["lengths"]) * len(batches[0]["lengths"]) <= 2 * len(encoded["input_ids"])
+    with pytest.raises(ValueError, match="boundary"):
+        encode_response_only(tokenizer, "No explicit response boundary")
+
+
+def test_router_peft_path_is_zero_init_equivalent_and_has_gradients(native_model):
+    peft = pytest.importorskip("peft")
+    block = native_model.model.layers[1].mlp
+    x = torch.randn(1, 4, 16)
+    original = block(x)
+    config = peft.LoraConfig(r=2, lora_alpha=4, target_modules=["gate"], task_type=None)
+    block = peft.get_peft_model(block, config)
+    block.forward = types.MethodType(router_forward, block)
+    observed, _ = block(x)
+    torch.testing.assert_close(original[0], observed, rtol=0, atol=0)
+    observed.square().mean().backward()
+    gradients = [
+        parameter.grad
+        for name, parameter in block.named_parameters()
+        if "lora_" in name and parameter.requires_grad
+    ]
+    assert gradients and any(torch.count_nonzero(gradient) for gradient in gradients)
+
+
+def test_install_differentiable_routers(native_model):
+    assert use_differentiable_routers(native_model) == 2
+    block = native_model.model.layers[1].mlp
+    expected, _ = router_forward(block, torch.randn(1, 3, 16))
+    observed, _ = block(torch.randn(1, 3, 16))
+    assert observed.shape == expected.shape
