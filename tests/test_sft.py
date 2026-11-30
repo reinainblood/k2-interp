@@ -5,6 +5,7 @@ import torch
 
 from k2_interp.sft import (
     chunked_causal_lm_loss,
+    chunked_head_forward,
     encode_response_only,
     pack_documents,
     router_forward,
@@ -90,3 +91,14 @@ def test_chunked_causal_loss_matches_transformers(native_model):
     torch.testing.assert_close(expected, observed, rtol=1e-6, atol=1e-6)
     observed.backward()
     assert logits.grad is not None
+
+
+def test_chunked_head_forward_matches_native(native_model):
+    ids = torch.tensor([[3, 4, 5, 6, 7, 8]])
+    labels = ids.clone()
+    labels[0, :2] = -100
+    expected = native_model(ids, labels=labels, use_cache=False).loss
+    observed = chunked_head_forward(native_model, input_ids=ids, attention_mask=None, labels=labels)
+    torch.testing.assert_close(expected, observed.loss, rtol=1e-6, atol=1e-6)
+    observed.loss.backward()
+    assert any(parameter.grad is not None for parameter in native_model.parameters())

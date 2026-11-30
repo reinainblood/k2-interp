@@ -272,9 +272,8 @@ def train_attention(config: dict):
         task_type=None,
     )
     model = get_peft_model(model, lora)
-    from k2_interp.sft import chunked_causal_lm_loss
+    from k2_interp.sft import chunked_head_forward
 
-    model.get_base_model().loss_function = chunked_causal_lm_loss
     model.enable_input_require_grads()
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     model.config.use_cache = False
@@ -315,12 +314,11 @@ def train_attention(config: dict):
         mask = torch.tensor(mask, device=device)
         step_started = time.monotonic()
         optimizer.zero_grad(set_to_none=True)
-        result = model(
+        result = chunked_head_forward(
+            model,
             input_ids=ids,
             attention_mask=mask,
             labels=labels,
-            use_cache=False,
-            return_dict=True,
         )
         result.loss.backward()
         gradient_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)

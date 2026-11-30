@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from types import SimpleNamespace
 from typing import Any
 
 import torch
@@ -47,6 +48,43 @@ def chunked_causal_lm_loss(
         else:
             losses.append(loss_chunk(token_logits, token_labels))
     return torch.stack(losses).sum()
+
+
+def chunked_head_forward(model, *, input_ids, attention_mask, labels, **kwargs):
+    """Run a causal LM head and loss in chunks from full hidden states."""
+    base = model.get_base_model() if hasattr(model, "get_base_model") else model
+    outputs = base.model(
+        input_ids=input_ids,
+        attention_mask=attention_mask,
+        use_cache=False,
+        return_dict=True,
+        **kwargs,
+    )
+    hidden_states = outputs.last_hidden_state
+    labels = labels.to(hidden_states.device)
+    hidden_states = hidden_states[..., :-1, :].contiguous()
+    labels = labels[..., 1:].contiguous()
+    num_items = (labels != -100).sum()
+    flat_hidden = hidden_states.view(-1, hidden_states.shape[-1])
+    flat_labels = labels.view(-1)
+    chunk_tokens = 1024
+
+    def loss_chunk(token_hidden, token_labels):
+        token_logits = base.lm_head(token_hidden)
+        return (
+            F.cross_entropy(token_logits.float(), token_labels, ignore_index=-100, reduction="sum")
+            / num_items
+        )
+
+    losses = []
+    for offset in range(0, flat_labels.numel(), chunk_tokens):
+        token_hidden = flat_hidden[offset : offset + chunk_tokens]
+        token_labels = flat_labels[offset : offset + chunk_tokens]
+        if torch.is_grad_enabled() and token_hidden.requires_grad:
+            losses.append(checkpoint(loss_chunk, token_hidden, token_labels, use_reentrant=False))
+        else:
+            losses.append(loss_chunk(token_hidden, token_labels))
+    return SimpleNamespace(loss=torch.stack(losses).sum())
 
 
 def split_prompt_response(text: str) -> tuple[str, str]:
