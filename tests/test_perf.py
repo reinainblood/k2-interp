@@ -1,6 +1,7 @@
 import json
 import time
 
+import pytest
 import torch
 
 from k2_interp.artifacts import SampleWriter, TraceWriter, iter_records
@@ -69,6 +70,63 @@ def test_no_capture_registers_no_hooks_and_selective_capture_registers_one(nativ
         native_model, CaptureSpec(router=False, layers=[1], sites=["resid_post"])
     ) as trace:
         assert len(trace.handles) == 1
+
+
+def test_replay_uses_one_forward_and_chunks_only_for_capacity(
+    native_model, tokenizer, tmp_path, monkeypatch
+):
+    calls = []
+    original = native_model.__class__.forward
+
+    def counted(self, *args, **kwargs):
+        calls.append(args[0].shape[1] if args else kwargs["input_ids"].shape[1])
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(native_model.__class__, "forward", counted)
+    runtime = Runtime(native_model, tokenizer, {"checkpoint": "test"}, tmp_path)
+    sample = Sample(id="s", input_ids=[4, 5, 6], continuation_ids=[7, 8])
+    with NativeTrace(native_model, CaptureSpec(router=False)) as trace:
+        result = runtime.execute(
+            sample,
+            GenerationSpec(),
+            trace,
+            100,
+            time.monotonic() + 10,
+        )
+    assert calls == [5]
+    full = native_model(torch.tensor([[4, 5, 6, 7, 8]])).logits[0].log_softmax(-1)
+    assert result["output_logprobs"] == pytest.approx(
+        [float(full[2, 7]), float(full[3, 8])], abs=1e-5
+    )
+
+    calls.clear()
+    with NativeTrace(native_model, CaptureSpec(router=False)) as trace:
+        chunked = runtime.execute(
+            sample,
+            GenerationSpec(),
+            trace,
+            100,
+            time.monotonic() + 10,
+            replay_chunk_tokens=3,
+        )
+    assert calls == [3, 2]
+    assert chunked["output_logprobs"] == result["output_logprobs"]
+
+
+def test_replay_rejects_native_context_overflow_without_compaction(
+    native_model, tokenizer, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(native_model.config, "max_position_embeddings", 5)
+    runtime = Runtime(native_model, tokenizer, {"checkpoint": "test"}, tmp_path)
+    with NativeTrace(native_model, CaptureSpec(router=False)) as trace:
+        with pytest.raises(ValueError, match="context"):
+            runtime.execute(
+                Sample(id="s", input_ids=[4, 5, 6], continuation_ids=[7, 8, 9]),
+                GenerationSpec(),
+                trace,
+                100,
+                time.monotonic() + 10,
+            )
 
 
 def test_optimized_hooks_and_throttling_preserve_every_capture_value(

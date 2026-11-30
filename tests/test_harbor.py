@@ -15,6 +15,7 @@ from k2_interp.harbor import (
     chat_payload,
     extract_command,
     is_submit,
+    native_shell_calls,
     normalize_vllm_response,
     truncate,
 )
@@ -90,6 +91,7 @@ def test_vllm_payload_and_response_preserve_actual_token_identity():
     )
     assert payload["return_token_ids"] is True
     assert payload["logprobs"] is True
+    assert payload["tools"][0]["function"]["name"] == "exec"
     assert "max_context" not in payload
     response = {
         "id": "chatcmpl-vllm-1",
@@ -149,7 +151,9 @@ class FakeServer:
 
     def __call__(self, messages):
         self.calls.append([dict(m) for m in messages])
-        content = self.turns.pop(0)
+        turn = self.turns.pop(0)
+        content = turn.get("content", "") if isinstance(turn, dict) else turn
+        tool_calls = turn.get("tool_calls") if isinstance(turn, dict) else None
         n = len(self.calls)
         prompt = list(range(100 * n, 100 * n + 5 + n))
         completion = [1000 + n, 1001 + n]
@@ -161,6 +165,7 @@ class FakeServer:
                         "role": "assistant",
                         "content": content,
                         "reasoning_content": f"thinking {n}",
+                        "tool_calls": tool_calls,
                     },
                     "finish_reason": "eos",
                 }
@@ -255,6 +260,85 @@ def test_loop_truncates_long_output(tmp_path):
     )
     observation = server.calls[1][-1]["content"]
     assert "characters truncated" in observation and len(observation) < 700
+
+
+def native_call(call_id, command, name="exec"):
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": json.dumps({"command": command})},
+    }
+
+
+def test_loop_executes_native_tools_and_preserves_tool_history(tmp_path):
+    result, _, server, seen = run_loop(
+        tmp_path,
+        [
+            {
+                "content": "",
+                "tool_calls": [
+                    native_call("call-1", "printf one"),
+                    native_call("call-2", "printf two"),
+                ],
+            },
+            "done\nSUBMIT",
+        ],
+        settings=LoopSettings(native_tools=True),
+    )
+    assert result.stop == "submitted"
+    assert seen == ["printf one", "printf two"]
+    history = server.calls[1]
+    assert history[2]["tool_calls"][0]["id"] == "call-1"
+    assert history[2]["reasoning_content"] == "thinking 1"
+    assert [(m["role"], m.get("tool_call_id")) for m in history[3:5]] == [
+        ("tool", "call-1"),
+        ("tool", "call-2"),
+    ]
+    records = [
+        json.loads(line)
+        for line in (tmp_path / "k2trace/trajectory.jsonl").read_text().splitlines()
+    ]
+    assert len(records[2]["tool_results"]) == 2
+    assert records[2]["tool_results"][0]["observation"].startswith("[exit 0]")
+
+
+def test_malformed_native_tool_is_not_executed(tmp_path):
+    result, _, server, seen = run_loop(
+        tmp_path,
+        [
+            {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "bad-1",
+                        "type": "function",
+                        "function": {"name": "exec", "arguments": "{not json"},
+                    }
+                ],
+            },
+            "SUBMIT",
+        ],
+        settings=LoopSettings(native_tools=True, max_idle_turns=2),
+    )
+    assert result.stop == "submitted"
+    assert seen == []
+    tool_message = server.calls[1][3]
+    assert tool_message["role"] == "tool" and tool_message["tool_call_id"] == "bad-1"
+    assert "JSON object string" in tool_message["content"]
+
+
+def test_native_call_validation_never_rewrites_unsupported_calls():
+    calls = native_shell_calls(
+        {
+            "tool_calls": [
+                native_call("read-1", "/etc/passwd", name="read_file"),
+                native_call("exec-1", "pwd"),
+            ]
+        }
+    )
+    assert "unsupported tool" in calls[0]["error"]
+    assert "command" not in calls[0]
+    assert calls[1]["command"] == "pwd"
 
 
 def test_frozen_trajectory_empty_payload(tmp_path):
