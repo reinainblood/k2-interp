@@ -41,7 +41,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-ADAPTER_VERSION = "0.1.0"
+from .registry import CHECKPOINTS
+
+ADAPTER_VERSION = "0.2.0"
 TRACE_DIR = "k2trace"
 SUBMIT_TOKEN = "SUBMIT"
 FENCE = re.compile(r"```(?:bash|sh|shell)\s*\n(.*?)```", re.DOTALL)
@@ -84,6 +86,47 @@ def post_json(url: str, payload: dict, headers: dict, timeout: float) -> dict:
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
         return json.loads(response.read().decode())
+
+
+def normalize_vllm_response(response: dict, checkpoint: str) -> dict:
+    """Adapt vLLM's actual token identity to the frozen-trajectory contract.
+
+    Never reconstruct either token sequence from rendered text. vLLM returns
+    prompt IDs at response level, completion IDs on each choice, and sampled
+    logprobs in OpenAI's ``logprobs.content`` list.
+    """
+    if "k2_interp" in response:
+        return response
+    if response.get("model") != checkpoint:
+        raise ValueError(f"Endpoint served {response.get('model')!r}, expected {checkpoint!r}")
+    if len(response.get("choices", [])) != 1:
+        raise ValueError("Frozen K2Agent trajectories require exactly one completion choice")
+    choice = response["choices"][0]
+    prompt_ids = response.get("prompt_token_ids")
+    output_ids = choice.get("token_ids")
+    if not isinstance(prompt_ids, list) or not isinstance(output_ids, list):
+        raise ValueError("vLLM response omitted actual prompt/completion token IDs")
+    content = (choice.get("logprobs") or {}).get("content")
+    if not isinstance(content, list) or len(content) != len(output_ids):
+        raise ValueError("vLLM response omitted one sampled-token logprob per output token")
+    message = choice.get("message") or {}
+    # Current vLLM names the parsed channel `reasoning`; K2's native chat
+    # template consumes `reasoning_content` on the following turn.
+    if "reasoning_content" not in message and "reasoning" in message:
+        message["reasoning_content"] = message["reasoning"]
+    message.setdefault("reasoning_content", "")
+    choice["message"] = message
+    response["k2_interp"] = {
+        "revision": CHECKPOINTS[checkpoint],
+        "run_id": response["id"],
+        "captured": False,
+        "input_ids": prompt_ids,
+        "output_ids": output_ids,
+        "output_logprobs": [entry["logprob"] for entry in content],
+        "finish_reason": choice["finish_reason"],
+        "mode": "generation",
+    }
+    return response
 
 
 class FrozenTrajectory:
@@ -281,7 +324,12 @@ def chat_payload(
     max_context: int,
     reasoning_effort: str,
     capture_router: bool,
+    backend: str = "reference",
 ) -> dict[str, Any]:
+    if backend not in ("reference", "vllm"):
+        raise ValueError("backend must be reference or vllm")
+    if backend == "vllm" and capture_router:
+        raise ValueError("Live router capture is only available on the reference runtime")
     payload: dict[str, Any] = {
         "model": checkpoint,
         "messages": messages,
@@ -289,9 +337,12 @@ def chat_payload(
         "temperature": temperature,
         "top_p": top_p,
         "seed": seed,
-        "max_context": max_context,
         "chat_template_kwargs": {"reasoning_effort": reasoning_effort},
     }
+    if backend == "reference":
+        payload["max_context"] = max_context
+    else:
+        payload.update(return_token_ids=True, logprobs=True, top_logprobs=0)
     if capture_router:
         from .schema import ROUTER_SUMMARY_FIELDS
 
@@ -346,6 +397,11 @@ def _options_model():
             default=False,
             description="Capture summary routing fields live on every turn (adds trace cost)",
         )
+        backend: str = Field(
+            default="reference",
+            pattern="^(reference|vllm)$",
+            description="Reference capture runtime or batched vLLM rollout server",
+        )
 
     return K2AgentOptions
 
@@ -393,10 +449,14 @@ def _agent_class():
                 max_context=o.max_context,
                 reasoning_effort=o.reasoning_effort,
                 capture_router=o.capture_router,
+                backend=o.backend,
             )
             url = o.endpoint.rstrip("/") + "/v1/chat/completions"
             try:
-                return post_json(url, payload, self._headers(), o.request_timeout_sec)
+                response = post_json(url, payload, self._headers(), o.request_timeout_sec)
+                if o.backend == "vllm":
+                    return normalize_vllm_response(response, o.checkpoint)
+                return response
             except urllib.error.HTTPError as exc:
                 detail = exc.read().decode(errors="replace")[:2000]
                 raise RuntimeError(f"k2-interp chat failed: HTTP {exc.code}: {detail}") from exc
@@ -429,6 +489,7 @@ def _agent_class():
                         },
                         "submit_token": o.submit_token,
                         "capture_router": o.capture_router,
+                        "backend": o.backend,
                         "session_id": self.session_id,
                         "context_id": str(self.context_id) if self.context_id else None,
                     },

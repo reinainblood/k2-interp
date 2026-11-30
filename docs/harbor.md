@@ -73,6 +73,35 @@ Defaults follow IFM's recommended sampling (temperature 1.0, top-p 0.95, high
 reasoning effort) with a fixed seed. Greedy decoding is available but produces
 repetition loops that look exactly like an impasse; use it knowingly.
 
+### Batched vLLM rollout lane
+
+For behavioral rollouts that do not need live activations, `modal_vllm.py`
+serves the same immutable checkpoint with IFM's H200 recipe: BF16, eight-way
+tensor parallelism, expert parallelism, and the K2 reasoning/tool parsers.
+The official recipe currently names `vllm/vllm-openai:latest`; the deployment
+pins the linux/amd64 image resolved on 2026-11-30
+(`sha256:cf5b2fdd087eb4f6d261736967cc5cde974bd22ff4df50365f8fa419b6b4c484`).
+
+```sh
+K2_CHECKPOINT=sft_3_1500 uv run modal deploy --env=FDR -m k2_interp.modal_vllm
+export K2_INTERP_ENDPOINT=https://<your-vllm-app>.modal.run
+harbor run -p tasks -a k2_interp.harbor:K2Agent \
+  --ak backend=vllm --ak checkpoint=sft_3_1500 --ak seed=7 \
+  --ak temperature=1.0 --ak top_p=0.95 \
+  -n 1 --jobs-dir results --job-name a0-sft3-vllm
+```
+
+The adapter asks vLLM for `return_token_ids` and sampled-token logprobs, then
+normalizes the server's actual `prompt_token_ids`, choice `token_ids`, and
+`logprobs.content` into the same frozen-trajectory schema. Missing or mismatched
+identity is an error; the adapter never retokenizes rendered text to fill it in.
+`capture_router=true` is rejected on this backend. Activation capture remains
+on the reference runtime, using the frozen IDs for teacher-forced replay.
+
+The serving lane is not a parity claim. Before using its scores as baselines,
+replay a sample of its trajectories on the full-precision reference runtime and
+compare per-token logprobs under the locked parity protocol.
+
 Checkpoints without a trained reasoning channel (mid-training ones) will not
 close a think tag the template opened, so their "reasoning" is ordinary
 continuation and their `content` may be empty; they may also not follow the bash
