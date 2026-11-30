@@ -13,7 +13,7 @@ def test_completion_mask_and_generated_task_selection(tmp_path):
     (trial / "artifacts" / "solution").mkdir(parents=True)
     (trial / "artifacts" / "case").mkdir(parents=True)
     (trial / "result.json").write_text(
-        json.dumps({"trial_name": trial.name, "task_name": task.name}) + "\n"
+        json.dumps({"trial_name": trial.name, "task_name": f"k2-drift/{task.name}"}) + "\n"
     )
     (trial / "verifier" / "report.json").write_text(json.dumps({"valid": True}) + "\n")
     (trial / "artifacts" / "solution" / "report.json").write_text(

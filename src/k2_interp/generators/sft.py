@@ -97,7 +97,7 @@ def select_sft_records(
             continue
         result = json.loads(result_path.read_text())
         task_id = result.get("task_name")
-        task = tasks.get(task_id)
+        task = tasks.get(task_id) or tasks.get(task_id.removeprefix("k2-drift/"))
         if task is None:
             excluded.append(
                 {"trial_name": result.get("trial_name"), "reason": "not a generated task"}
