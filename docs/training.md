@@ -48,9 +48,12 @@ layers before any router arm is scheduled.
 Deploy from a committed branch with the source revision recorded:
 
 ```sh
-K2_INTERP_CODE_REVISION=$(git rev-parse HEAD) \
+K2_SFT_APP_VERSION=chunked1 K2_INTERP_CODE_REVISION=$(git rev-parse HEAD) \
   uv run modal deploy --env=FDR -m k2_interp.modal_sft
 ```
+
+Use a new app version after changing implementation code. This prevents a new
+call from landing on a warm worker with an older loss/router implementation.
 
 Start CPU A0 preparation and the full-weight router smoke:
 
@@ -65,13 +68,16 @@ print(modal.Function.from_name(app, "router_gradient_smoke", environment_name="F
 PY
 ```
 
+Substitute the same app version used for deployment (for example,
+`k2-interp-sft-training-chunked1`) in both function lookups.
+
 After preparation and the two-step attention smoke pass, start or resume A0:
 
 ```sh
 uv run python - <<'PY'
 import modal
 f = modal.Function.from_name(
-    "k2-interp-sft-training", "train_attention", environment_name="FDR"
+    "k2-interp-sft-training-chunked1", "train_attention", environment_name="FDR"
 )
 print(f.spawn({"run_id": "a0-100m-v1", "data_run": "a0-100m-v1"}).object_id)
 PY
