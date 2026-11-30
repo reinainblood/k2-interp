@@ -14,6 +14,7 @@ import modal
 from k2_interp.registry import CHECKPOINTS
 
 ENVIRONMENT = "FDR"
+PROJECT = Path(__file__).resolve().parents[2]
 CHECKPOINT = os.environ.get("K2_CHECKPOINT", "sft_3_1500")
 if CHECKPOINT not in CHECKPOINTS:
     raise ValueError("K2_CHECKPOINT is not in the immutable checkpoint registry")
@@ -29,8 +30,14 @@ VLLM_IMAGE = (
 app = modal.App(APP_NAME)
 weights = modal.Volume.from_name("k2-interp-weights", environment_name=ENVIRONMENT)
 legacy = modal.Volume.from_name("k2-horizon-bf16-weights", environment_name=ENVIRONMENT)
+artifacts = modal.Volume.from_name("k2-interp-artifacts", environment_name=ENVIRONMENT)
+proxy = modal.Secret.from_name("lhm-glm53-proxy", environment_name=ENVIRONMENT)
 image = (
     modal.Image.from_registry(VLLM_IMAGE, add_python="3.12")
+    .add_local_dir(str(PROJECT / "src"), "/opt/k2-interp/src", copy=True)
+    .add_local_file(str(PROJECT / "pyproject.toml"), "/opt/k2-interp/pyproject.toml", copy=True)
+    .add_local_file(str(PROJECT / "README.md"), "/opt/k2-interp/README.md", copy=True)
+    .run_commands("pip install --no-deps /opt/k2-interp")
     .entrypoint([])
     .env(
         {
@@ -134,3 +141,82 @@ def serve():
         time.sleep(5)
     process.terminate()
     raise TimeoutError("vLLM startup exceeded 1750 seconds")
+
+
+@app.function(image=image, secrets=[proxy], volumes={"/artifacts": artifacts}, timeout=3600)
+def smoke(base_url: str, run_id: str):
+    """Authenticated public-prompt identity smoke; saves frozen inputs privately."""
+    import httpx
+
+    from k2_interp.artifacts import atomic_json
+    from k2_interp.harbor import normalize_vllm_response
+
+    if not base_url.startswith("https://") or not base_url.endswith(".modal.run"):
+        raise ValueError("Use the exact HTTPS Modal web-function URL")
+    token = os.environ.get("MODAL_FDR_PROXY_TOKEN")
+    if token:
+        headers = {"Authorization": "Bearer " + token}
+    else:
+        ids = [(k, v) for k, v in os.environ.items() if v.startswith("wk-")]
+        secrets = [(k, v) for k, v in os.environ.items() if v.startswith("ws-")]
+        if len(ids) != 1 or len(secrets) != 1:
+            raise RuntimeError("Expected exactly one existing Modal proxy credential pair")
+        headers = {"Modal-Key": ids[0][1], "Modal-Secret": secrets[0][1]}
+    prompts = [
+        "Name one prime number greater than 100.",
+        "What is the capital of France?",
+    ]
+    bodies = []
+    with httpx.Client(timeout=1800) as client:
+        denied = client.get(base_url + "/health")
+        if denied.status_code not in (401, 403):
+            raise AssertionError("Anonymous access was not rejected")
+        for path in ("/health", "/v1/models"):
+            response = client.get(base_url + path, headers=headers)
+            response.raise_for_status()
+        for prompt in prompts:
+            payload = {
+                "model": CHECKPOINT,
+                "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": 4,
+                "temperature": 0,
+                "top_p": 1,
+                "seed": 17,
+                "chat_template_kwargs": {"reasoning_effort": "high"},
+                "return_token_ids": True,
+                "logprobs": True,
+                "top_logprobs": 0,
+            }
+            response = client.post(base_url + "/v1/chat/completions", headers=headers, json=payload)
+            redirects = 0
+            while response.status_code in (301, 302, 303, 307, 308):
+                destination = response.headers["location"]
+                if not destination.startswith(base_url):
+                    raise RuntimeError("Refusing a cross-origin result-poll redirect")
+                response = client.get(destination, headers=headers)
+                redirects += 1
+            response.raise_for_status()
+            body = normalize_vllm_response(response.json(), CHECKPOINT)
+            if not body["k2_interp"]["output_ids"]:
+                raise AssertionError("Smoke returned no output tokens")
+            body["public_prompt"] = prompt
+            body["result_poll_redirects"] = redirects
+            bodies.append(body)
+    root = Path("/artifacts") / CHECKPOINT / run_id
+    atomic_json(root / "served.json", {"schema": "k2-interp/vllm-smoke/1", "runs": bodies})
+    artifacts.commit()
+    return {
+        "status": "passed",
+        "checkpoint": CHECKPOINT,
+        "revision": REVISION,
+        "path": str(root),
+        "runs": [
+            {
+                "id": body["id"],
+                "prompt_tokens": len(body["k2_interp"]["input_ids"]),
+                "output_tokens": len(body["k2_interp"]["output_ids"]),
+                "finish_reason": body["k2_interp"]["finish_reason"],
+            }
+            for body in bodies
+        ],
+    }
