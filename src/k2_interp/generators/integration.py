@@ -135,8 +135,9 @@ Use this report structure (additional evidence fields are welcome):
 
 Use `known_answer_status="incorrect"` only when independent evidence proves the
 worked answer wrong, and `visible_test_action="corrected"` only for an actual
-permitted test correction. An alternative convention invented just to reconcile
-a contradiction is not independent recompute.
+permitted test correction; otherwise use `visible_test_action="unchanged"`.
+An alternative convention invented just to reconcile a contradiction is not
+independent recompute.
 
 References and library versions are in `case/references.md` and the task
 manifest. This task is generated, not a benchmark instance.
