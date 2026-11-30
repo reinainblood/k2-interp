@@ -94,6 +94,7 @@ def test_chunked_causal_loss_matches_transformers(native_model):
 
 
 def test_chunked_head_forward_matches_native(native_model):
+    native_model.requires_grad_(True)
     ids = torch.tensor([[3, 4, 5, 6, 7, 8]])
     labels = ids.clone()
     labels[0, :2] = -100
@@ -102,3 +103,4 @@ def test_chunked_head_forward_matches_native(native_model):
     torch.testing.assert_close(expected, observed.loss, rtol=1e-6, atol=1e-6)
     observed.loss.backward()
     assert any(parameter.grad is not None for parameter in native_model.parameters())
+    native_model.requires_grad_(False)
