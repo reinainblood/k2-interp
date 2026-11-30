@@ -28,7 +28,7 @@ def build_drift_specs(
     sites: list[str] | None = None,
     max_bytes: int = 2_000_000_000,
     max_seconds: int = 86400,
-    max_context: int = 262144,
+    max_context: int = 524288,
 ) -> list[RunSpec]:
     """One paired drift/control spec per annotation and checkpoint."""
     if isinstance(annotations, (str, Path)):
