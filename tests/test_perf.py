@@ -1,0 +1,120 @@
+import json
+import time
+
+import torch
+
+from k2_interp.artifacts import SampleWriter, TraceWriter, iter_records
+from k2_interp.hooks import NativeTrace
+from k2_interp.runtime import Runtime
+from k2_interp.schema import CaptureSpec, GenerationSpec, RunSpec, Sample
+
+
+def test_progress_commit_throttling_always_commits_final(
+    native_model, tokenizer, tmp_path, monkeypatch
+):
+    commits = []
+    original = SampleWriter.checkpoint
+
+    def counted(self, progress=None):
+        commits.append(self.generation_progress["step"])
+        return original(self, progress)
+
+    monkeypatch.setattr(SampleWriter, "checkpoint", counted)
+    runtime = Runtime(native_model, tokenizer, {"checkpoint": "test"}, tmp_path)
+    receipt = runtime.run(
+        RunSpec(
+            run_id="throttled",
+            checkpoint="test",
+            samples=[Sample(id="s", input_ids=[4, 5, 6])],
+            generation=GenerationSpec(max_new_tokens=3),
+            capture=CaptureSpec(router=False, layers=[]),
+            progress_every_tokens=100,
+            progress_every_seconds=3600,
+            max_seconds=30,
+        )
+    )
+    assert len(commits) == 2 and commits[0] == 0
+    attempt = tmp_path / "throttled" / receipt["samples"]["s"]["attempt"]
+    progress = json.loads((attempt / "progress.json").read_text())["generation"]
+    assert progress["output_ids"]
+    assert progress["processed_tokens"] == len(progress["all_token_ids"])
+    assert commits[-1] == progress["step"]
+
+    commits.clear()
+    every = runtime.run(
+        RunSpec(
+            run_id="every-forward",
+            checkpoint="test",
+            samples=[Sample(id="s", input_ids=[4, 5, 6])],
+            generation=GenerationSpec(max_new_tokens=3),
+            capture=CaptureSpec(router=False, layers=[]),
+            progress_every_tokens=1,
+            progress_every_seconds=3600,
+            max_seconds=30,
+        )
+    )
+    result_path = tmp_path / "every-forward" / every["samples"]["s"]["attempt"] / "result.json"
+    output_ids = json.loads(result_path.read_text())["output_ids"]
+    assert commits == list(range(len(output_ids) + 1))
+
+
+def test_no_capture_registers_no_hooks_and_selective_capture_registers_one(native_model):
+    ids = torch.tensor([[4, 5, 6]])
+    expected = native_model(ids).logits
+    with NativeTrace(native_model, CaptureSpec(router=False, layers=[])) as trace:
+        assert trace.handles == []
+        observed = native_model(ids).logits
+    torch.testing.assert_close(observed, expected, rtol=0, atol=0)
+    with NativeTrace(
+        native_model, CaptureSpec(router=False, layers=[1], sites=["resid_post"])
+    ) as trace:
+        assert len(trace.handles) == 1
+
+
+def test_optimized_hooks_and_throttling_preserve_every_capture_value(
+    native_model, tokenizer, tmp_path
+):
+    runtime = Runtime(native_model, tokenizer, {"checkpoint": "test"}, tmp_path)
+
+    def capture(run_id, legacy):
+        spec = RunSpec(
+            run_id=run_id,
+            checkpoint="test",
+            samples=[Sample(id="s", input_ids=[4, 5, 6], continuation_ids=[7, 8])],
+            capture=CaptureSpec(
+                router=True,
+                layers=[1],
+                sites=["resid_post", "moe_in"],
+                tensor_dtype="float32",
+            ),
+            progress_every_tokens=1 if legacy else 1000,
+            progress_every_seconds=3600,
+            max_seconds=30,
+        )
+        writer = TraceWriter(tmp_path, spec.model_dump(), runtime.identity)
+        sink = writer.sample("s", spec.capture.max_bytes)
+        with NativeTrace(native_model, spec.capture, sink, _legacy_register_all=legacy) as trace:
+            result = runtime.execute(
+                spec.samples[0],
+                spec.generation,
+                trace,
+                spec.max_context,
+                time.monotonic() + spec.max_seconds,
+                progress_every_tokens=spec.progress_every_tokens,
+                progress_every_seconds=spec.progress_every_seconds,
+            )
+        sink.finish(result)
+        records = [(meta, tensors) for _, meta, tensors in iter_records(tmp_path / run_id)]
+        return result, records
+
+    legacy_result, legacy_records = capture("legacy-hooks", True)
+    optimized_result, optimized_records = capture("optimized-hooks", False)
+    assert optimized_result == legacy_result
+    assert len(optimized_records) == len(legacy_records)
+    for (legacy_meta, legacy_tensors), (optimized_meta, optimized_tensors) in zip(
+        legacy_records, optimized_records, strict=True
+    ):
+        assert optimized_meta == legacy_meta
+        assert optimized_tensors.keys() == legacy_tensors.keys()
+        for key in legacy_tensors:
+            torch.testing.assert_close(optimized_tensors[key], legacy_tensors[key], rtol=0, atol=0)
