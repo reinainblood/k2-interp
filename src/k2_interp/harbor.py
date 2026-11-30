@@ -151,6 +151,7 @@ def native_shell_calls(message: dict) -> list[dict] | None:
 
 NATIVE_TOOL_CALL = re.compile(
     r"<ifm\|tool_call>\s*(?P<name>[A-Za-z_][A-Za-z0-9_-]*)\s*"
+    r"(?:<ifm\|arg_key>[^<]+</ifm\|arg_key>\s*)*"
     r"<ifm\|arg_key>(?P<key>[^<]+)</ifm\|arg_key>\s*"
     r"<ifm\|arg_value>(?P<value>.*?)</ifm\|arg_value>\s*</ifm\|tool_call>",
     re.DOTALL,
