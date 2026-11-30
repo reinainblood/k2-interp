@@ -33,7 +33,8 @@ legacy = modal.Volume.from_name("k2-horizon-bf16-weights", environment_name=ENVI
 artifacts = modal.Volume.from_name("k2-interp-artifacts", environment_name=ENVIRONMENT)
 proxy = modal.Secret.from_name("lhm-glm53-proxy", environment_name=ENVIRONMENT)
 image = (
-    modal.Image.from_registry(VLLM_IMAGE)
+    modal.Image.from_registry(VLLM_IMAGE, add_python="3.12")
+    .pip_install("huggingface-hub==1.33.0", "pydantic>=2.11,<3")
     .add_local_dir(str(PROJECT / "src"), "/opt/k2-interp/src", copy=True)
     .add_local_file(str(PROJECT / "pyproject.toml"), "/opt/k2-interp/pyproject.toml", copy=True)
     .add_local_file(str(PROJECT / "README.md"), "/opt/k2-interp/README.md", copy=True)
@@ -148,7 +149,6 @@ def smoke(base_url: str, run_id: str):
     """Authenticated public-prompt identity smoke; saves frozen inputs privately."""
     import httpx
 
-    from k2_interp.artifacts import atomic_json
     from k2_interp.harbor import normalize_vllm_response
 
     if not base_url.startswith("https://") or not base_url.endswith(".modal.run"):
@@ -203,7 +203,10 @@ def smoke(base_url: str, run_id: str):
             body["result_poll_redirects"] = redirects
             bodies.append(body)
     root = Path("/artifacts") / CHECKPOINT / run_id
-    atomic_json(root / "served.json", {"schema": "k2-interp/vllm-smoke/1", "runs": bodies})
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "served.json").write_text(
+        json.dumps({"schema": "k2-interp/vllm-smoke/1", "runs": bodies}, indent=2)
+    )
     artifacts.commit()
     return {
         "status": "passed",
