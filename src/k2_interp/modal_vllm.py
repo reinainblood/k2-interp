@@ -49,6 +49,14 @@ image = (
         }
     )
 )
+transport_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .pip_install("httpx==0.28.1", "pydantic==2.14.1", "huggingface-hub==1.33.0")
+    .add_local_dir(str(PROJECT / "src"), "/opt/k2-interp/src", copy=True)
+    .add_local_file(str(PROJECT / "pyproject.toml"), "/opt/k2-interp/pyproject.toml", copy=True)
+    .add_local_file(str(PROJECT / "README.md"), "/opt/k2-interp/README.md", copy=True)
+    .run_commands("pip install --no-deps /opt/k2-interp")
+)
 
 
 @app.function(
@@ -144,12 +152,11 @@ def serve():
     raise TimeoutError("vLLM startup exceeded 1750 seconds")
 
 
-@app.function(image=image, secrets=[proxy], volumes={"/artifacts": artifacts}, timeout=3600)
+@app.function(image=transport_image, secrets=[proxy], volumes={"/artifacts": artifacts}, timeout=3600)
 def smoke(base_url: str, run_id: str):
     """Authenticated public-prompt identity smoke; saves frozen inputs privately."""
     import httpx
 
-    from k2_interp.artifacts import atomic_json
     from k2_interp.harbor import normalize_vllm_response
 
     if not base_url.startswith("https://") or not base_url.endswith(".modal.run"):
@@ -209,7 +216,10 @@ def smoke(base_url: str, run_id: str):
             body["result_poll_redirects"] = redirects
             bodies.append(body)
     root = Path("/artifacts") / CHECKPOINT / run_id
-    atomic_json(root / "served.json", {"schema": "k2-interp/vllm-smoke/1", "runs": bodies})
+    root.mkdir(parents=True, exist_ok=True)
+    temporary = root / "served.json.tmp"
+    temporary.write_text(json.dumps({"schema": "k2-interp/vllm-smoke/1", "runs": bodies}))
+    temporary.replace(root / "served.json")
     artifacts.commit()
     return {
         "status": "passed",
@@ -228,7 +238,7 @@ def smoke(base_url: str, run_id: str):
     }
 
 
-@app.function(image=image, secrets=[proxy], timeout=86400, max_containers=16)
+@app.function(image=transport_image, secrets=[proxy], timeout=86400, max_containers=16)
 def request(payload: dict):
     """Authenticated FDR transport for K2Agent; returns exact vLLM token identity."""
     import httpx
