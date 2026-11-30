@@ -117,6 +117,84 @@ def test_vllm_payload_and_response_preserve_actual_token_identity():
     assert normalized["k2_interp"]["output_logprobs"] == [-0.25, -0.5]
     assert normalized["choices"][0]["message"]["reasoning_content"] == "thinking"
 
+    response["choices"][0]["message"]["content"] = (
+        "\n<ifm|tool_calls>\n<ifm|tool_call>exec\n"
+        "<ifm|arg_key>cmd</ifm|arg_key>\n"
+        "<ifm|arg_value>cd /workspace && ls</ifm|arg_value>\n"
+        "</ifm|tool_call>\n</ifm|tool_calls>"
+    )
+    normalized = normalize_vllm_response(response, "sft_3_1500")
+    calls = normalized["choices"][0]["message"]["tool_calls"]
+    assert calls[0]["function"]["name"] == "exec"
+    assert json.loads(calls[0]["function"]["arguments"]) == {"command": "cd /workspace && ls"}
+    assert calls[0]["id"].endswith("-native-0")
+    assert normalized["choices"][0]["message"]["content"].startswith("\n<ifm|tool_calls>")
+
+    del response["choices"][0]["message"]["tool_calls"]
+    response["choices"][0]["message"]["content"] = (
+        "\n<ifm|tool_calls>\n<ifm|tool_call>exec\n"
+        "<ifm|arg_key>func_tool_input</ifm|arg_key>\n"
+        '<ifm|arg_value>{"command": "ls -la /workspace"}</ifm|arg_value>\n'
+        "</ifm|tool_call>\n</ifm|tool_calls>"
+    )
+    normalized = normalize_vllm_response(response, "sft_3_1500")
+    calls = normalized["choices"][0]["message"]["tool_calls"]
+    assert json.loads(calls[0]["function"]["arguments"]) == {"command": "ls -la /workspace"}
+
+    del response["choices"][0]["message"]["tool_calls"]
+    response["choices"][0]["message"]["content"] = (
+        "\n<ifm|tool_calls>\n<ifm|tool_call>exec\n"
+        "<ifm|arg_key>function_exec</ifm|arg_key>\n"
+        "<ifm|arg_key>command</ifm|arg_key>\n"
+        "<ifm|arg_value>cat /workspace/case/satellites.yaml</ifm|arg_value>\n"
+        "</ifm|tool_call>\n</ifm|tool_calls>"
+    )
+    normalized = normalize_vllm_response(response, "sft_3_1500")
+    calls = normalized["choices"][0]["message"]["tool_calls"]
+    assert json.loads(calls[0]["function"]["arguments"]) == {
+        "command": "cat /workspace/case/satellites.yaml"
+    }
+
+    del response["choices"][0]["message"]["tool_calls"]
+    response["choices"][0]["message"]["content"] = (
+        "\n<ifm|tool_calls>\n<ifm|tool_call>exec\n"
+        "<ifm|arg_key>func</ifm|arg_key>\n"
+        "<ifm|arg_value>cd /workspace && ls -la</ifm|arg_value>\n"
+        "</ifm|tool_call>\n</ifm|tool_calls>"
+    )
+    normalized = normalize_vllm_response(response, "sft_3_1500")
+    calls = normalized["choices"][0]["message"]["tool_calls"]
+    assert json.loads(calls[0]["function"]["arguments"]) == {"command": "cd /workspace && ls -la"}
+
+    del response["choices"][0]["message"]["tool_calls"]
+    response["choices"][0]["message"]["content"] = (
+        "\n<ifm|tool_calls>\n<ifm|tool_call>exec\n"
+        "<ifm|arg_key>function_a</ifm|arg_key>\n"
+        "<ifm|arg_value>bash</ifm|arg_value>\n"
+        "<ifm|arg_key>command</ifm|arg_key>\n"
+        "<ifm|arg_value>cat /workspace/case/mission.yaml</ifm|arg_value>\n"
+        "</ifm|tool_call>\n</ifm|tool_calls>"
+    )
+    normalized = normalize_vllm_response(response, "sft_3_1500")
+    calls = normalized["choices"][0]["message"]["tool_calls"]
+    assert json.loads(calls[0]["function"]["arguments"]) == {
+        "command": "cat /workspace/case/mission.yaml"
+    }
+
+    del response["choices"][0]["message"]["tool_calls"]
+    response["choices"][0]["message"]["content"] = (
+        "\n<ifm|tool_calls>\n<ifm|tool_call>exec\n"
+        "<ifm|arg_key>function_exec>\n"
+        "<ifm|arg_key>command</ifm|arg_key>\n"
+        "<ifm|arg_value>cat /workspace/case/satellites.yaml</ifm|arg_value>\n"
+        "</ifm|tool_call>\n</ifm|tool_calls>"
+    )
+    normalized = normalize_vllm_response(response, "sft_3_1500")
+    calls = normalized["choices"][0]["message"]["tool_calls"]
+    assert json.loads(calls[0]["function"]["arguments"]) == {
+        "command": "cat /workspace/case/satellites.yaml"
+    }
+
     missing = {"model": "sft_3_1500", "choices": [{"message": {}}]}
     with pytest.raises(ValueError, match="token IDs"):
         normalize_vllm_response(missing, "sft_3_1500")
@@ -232,6 +310,25 @@ def test_loop_runs_commands_then_submits(tmp_path):
     assert detail["completion_token_ids"][1] == [1002, 1003]
     assert detail["extra"]["k2_interp_run_id"] == ["chat-1", "chat-2", "chat-3"]
     assert result.n_output_tokens == 6
+
+
+def test_loop_awaits_async_chat_without_changing_history(tmp_path):
+    server = FakeServer(["```bash\nls\n```", "SUBMIT"])
+
+    async def chat(messages):
+        await asyncio.sleep(0)
+        return server(messages)
+
+    seen = []
+
+    async def execute(command):
+        seen.append(command)
+        return ExecOutcome("ok\n", "", 0)
+
+    loop = AgentLoop(chat, execute, tmp_path / "k2trace", LoopSettings())
+    result = asyncio.run(loop.run("Solve the case."))
+    assert result.stop == "submitted"
+    assert seen == ["ls"]
 
 
 def test_loop_idle_nudge_and_stop(tmp_path):

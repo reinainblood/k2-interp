@@ -72,7 +72,7 @@ def test_no_capture_registers_no_hooks_and_selective_capture_registers_one(nativ
         assert len(trace.handles) == 1
 
 
-def test_replay_uses_one_forward_and_chunks_only_for_capacity(
+def test_replay_preserves_prompt_boundary_and_chunks_for_capacity(
     native_model, tokenizer, tmp_path, monkeypatch
 ):
     calls = []
@@ -93,7 +93,7 @@ def test_replay_uses_one_forward_and_chunks_only_for_capacity(
             100,
             time.monotonic() + 10,
         )
-    assert calls == [5]
+    assert calls == [3, 2]
     full = native_model(torch.tensor([[4, 5, 6, 7, 8]])).logits[0].log_softmax(-1)
     assert result["output_logprobs"] == pytest.approx(
         [float(full[2, 7]), float(full[3, 8])], abs=1e-5
@@ -107,10 +107,22 @@ def test_replay_uses_one_forward_and_chunks_only_for_capacity(
             trace,
             100,
             time.monotonic() + 10,
-            replay_chunk_tokens=3,
+            replay_chunk_tokens=2,
         )
-    assert calls == [3, 2]
+    assert calls == [2, 1, 2]
     assert chunked["output_logprobs"] == result["output_logprobs"]
+
+    calls.clear()
+    with NativeTrace(native_model, CaptureSpec(router=False)) as trace:
+        harbor = runtime.execute(
+            Sample(id="s", input_ids=[4, 5, 6, 7], continuation_ids=[8]),
+            GenerationSpec(),
+            trace,
+            100,
+            time.monotonic() + 10,
+        )
+    assert calls == [4, 1]
+    assert harbor["output_logprobs"] == pytest.approx([float(full[3, 8])], abs=1e-5)
 
 
 def test_replay_rejects_native_context_overflow_without_compaction(
@@ -119,6 +131,14 @@ def test_replay_rejects_native_context_overflow_without_compaction(
     monkeypatch.setattr(native_model.config, "max_position_embeddings", 5)
     runtime = Runtime(native_model, tokenizer, {"checkpoint": "test"}, tmp_path)
     with NativeTrace(native_model, CaptureSpec(router=False)) as trace:
+        at_limit = runtime.execute(
+            Sample(id="s", input_ids=[4, 5, 6], continuation_ids=[7, 8]),
+            GenerationSpec(),
+            trace,
+            100,
+            time.monotonic() + 10,
+        )
+        assert len(at_limit["all_token_ids"]) == 5
         with pytest.raises(ValueError, match="context"):
             runtime.execute(
                 Sample(id="s", input_ids=[4, 5, 6], continuation_ids=[7, 8, 9]),
@@ -127,6 +147,66 @@ def test_replay_rejects_native_context_overflow_without_compaction(
                 100,
                 time.monotonic() + 10,
             )
+
+
+def test_chunked_replay_preserves_windowed_capture_values(
+    native_model, tokenizer, tmp_path, monkeypatch
+):
+    runtime = Runtime(native_model, tokenizer, {"checkpoint": "test"}, tmp_path)
+    forward_lengths = []
+    original = native_model.__class__.forward
+
+    def counted(self, *args, **kwargs):
+        forward_lengths.append(args[0].shape[1] if args else kwargs["input_ids"].shape[1])
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(native_model.__class__, "forward", counted)
+
+    def capture(run_id, replay_chunk_tokens):
+        spec = RunSpec(
+            run_id=run_id,
+            checkpoint="test",
+            samples=[Sample(id="s", input_ids=[4, 5, 6], continuation_ids=[7, 8])],
+            capture=CaptureSpec(
+                router=False,
+                layers=[1],
+                sites=["resid_post"],
+                positions=[1, 3, 4],
+                tensor_dtype="float32",
+            ),
+            replay_chunk_tokens=replay_chunk_tokens,
+            max_seconds=30,
+        )
+        receipt = runtime.run(spec)
+        attempt = receipt["samples"]["s"]["attempt"]
+        result = json.loads((tmp_path / run_id / attempt / "result.json").read_text())
+        values = {}
+        phases = {}
+        for _, metadata, tensors in iter_records(tmp_path / run_id):
+            for position in metadata["positions"]:
+                phases[position] = metadata["phase"]
+            for key, tensor in tensors.items():
+                if key == "positions":
+                    continue
+                for row, position in enumerate(metadata["positions"]):
+                    values[(position, key)] = tensor[row]
+        return result, values, phases
+
+    full_result, full_values, full_phases = capture("default-replay", 100)
+    assert forward_lengths == [3, 2]
+    assert full_phases == {1: "prefill", 3: "teacher_forced", 4: "teacher_forced"}
+    forward_lengths.clear()
+    chunk_result, chunk_values, chunk_phases = capture("kv-chunks", 2)
+    assert forward_lengths == [2, 1, 2]
+    assert chunk_phases == full_phases
+    assert chunk_result == full_result
+    assert chunk_values.keys() == full_values.keys()
+    assert set(position for position, _ in full_values) == {1, 3, 4}
+    for key in full_values:
+        # Different forward shapes can round BF16/FP32 kernels differently. The
+        # scientific contract is exact context/position alignment with numerical
+        # equivalence, not bitwise identity across unrelated kernel launches.
+        torch.testing.assert_close(chunk_values[key], full_values[key], rtol=1e-5, atol=1e-6)
 
 
 def test_optimized_hooks_and_throttling_preserve_every_capture_value(

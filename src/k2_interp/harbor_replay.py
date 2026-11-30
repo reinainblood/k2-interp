@@ -297,8 +297,9 @@ def trial_sample(trial: dict) -> Sample:
     labels.update(trial.get("extra_labels") or {})
     return Sample(
         id=trial["trial_name"],
-        # Prefill captures every prompt row in one forward; the final token is the
-        # single teacher-forced step. All positions are processed exactly once.
+        # The runtime preserves the original prompt prefill and uses KV-cached
+        # continuation chunks. Splitting off the final token also preserves the
+        # usual Harbor two-forward trace; every position is processed once.
         input_ids=sequence[:-1],
         continuation_ids=sequence[-1:],
         labels=labels,

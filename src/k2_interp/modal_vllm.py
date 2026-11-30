@@ -19,6 +19,7 @@ PROJECT = Path(__file__).resolve().parents[2]
 CHECKPOINT = os.environ.get("K2_CHECKPOINT", "sft_3_1500")
 if CHECKPOINT not in CHECKPOINTS:
     raise ValueError("K2_CHECKPOINT is not in the immutable checkpoint registry")
+CONTEXT_LIMIT = 524288
 REVISION = CHECKPOINTS[CHECKPOINT]
 MODEL_PATH = Path("/weights") / REVISION
 APP_NAME = "k2-interp-vllm-" + CHECKPOINT.replace("_", "-")
@@ -116,6 +117,8 @@ def serve():
         "string",
         "--dtype",
         "bfloat16",
+        "--max-model-len",
+        str(CONTEXT_LIMIT),
         "--enable-expert-parallel",
         "--tensor-parallel-size",
         "8",
