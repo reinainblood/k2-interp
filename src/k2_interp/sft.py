@@ -118,7 +118,25 @@ def router_forward(block, hidden_states: torch.Tensor) -> torch.Tensor:
     residuals = hidden_states
     batch_size, sequence_length, hidden_dim = hidden_states.shape
     hidden_states = hidden_states.view(-1, hidden_dim)
-    router_logits = block.gate(hidden_states)
+    gate = block.gate
+    if hasattr(gate, "lora_A"):
+        # Native K2 deliberately excludes bias from sigmoid routing weights;
+        # bias is added later only for top-k selection. Preserve that split
+        # while applying the active LoRA delta through the PEFT parameters.
+        router_logits = F.linear(hidden_states, gate.weight)
+        if not gate.disable_adapters and not gate.merged:
+            result_dtype = router_logits.dtype
+            for active_adapter in gate.active_adapters:
+                lora_A = gate.lora_A[active_adapter]
+                lora_B = gate.lora_B[active_adapter]
+                dropout = gate.lora_dropout[active_adapter]
+                x = gate._cast_input_dtype(hidden_states, lora_A.weight.dtype)
+                router_logits = (
+                    router_logits + lora_B(lora_A(dropout(x))) * gate.scaling[active_adapter]
+                )
+            router_logits = router_logits.to(result_dtype)
+    else:
+        router_logits = F.linear(hidden_states, gate.weight)
     if block.router_score_func == "softmax":
         routing_weights = F.softmax(router_logits, dim=1, dtype=torch.float)
     else:

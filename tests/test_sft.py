@@ -31,6 +31,10 @@ def test_response_only_mask_and_packing(tokenizer):
 def test_router_peft_path_is_zero_init_equivalent_and_has_gradients(native_model):
     peft = pytest.importorskip("peft")
     block = native_model.model.layers[1].mlp
+    if block.gate.bias is None:
+        block.gate.bias = torch.nn.Parameter(torch.randn(block.gate.weight.shape[0]))
+    with torch.no_grad():
+        block.gate.bias.normal_(0, 0.1)
     x = torch.randn(1, 4, 16)
     original = block(x)
     config = peft.LoraConfig(r=2, lora_alpha=4, target_modules=["gate"], task_type=None)
