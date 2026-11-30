@@ -162,9 +162,24 @@ def native_markup_tool_calls(content: str, response_id: str) -> list[dict]:
     result = []
     for index, match in enumerate(NATIVE_TOOL_CALL.finditer(content or "")):
         name, key = match.group("name"), match.group("key").strip()
-        if name not in ("exec", "shell", "bash") or key not in ("cmd", "command"):
+        if name not in ("exec", "shell", "bash") or key not in (
+            "cmd",
+            "command",
+            "func_tool_input",
+        ):
             continue
-        command = match.group("value").strip()
+        raw = match.group("value").strip()
+        if key == "func_tool_input":
+            try:
+                arguments = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            command = arguments.get("command") if isinstance(arguments, dict) else None
+        else:
+            command = raw
+        if not isinstance(command, str):
+            continue
+        command = command.strip()
         if not command:
             continue
         result.append(
