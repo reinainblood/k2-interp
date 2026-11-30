@@ -7,6 +7,45 @@ from typing import Any
 
 import torch
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
+
+
+def chunked_causal_lm_loss(
+    logits: torch.Tensor,
+    labels: torch.Tensor,
+    vocab_size: int,
+    *,
+    num_items_in_batch: torch.Tensor | None = None,
+    ignore_index: int = -100,
+    chunk_tokens: int = 1024,
+    **kwargs,
+) -> torch.Tensor:
+    """Transformers' causal LM loss without a full-vocabulary FP32 allocation."""
+    del kwargs
+    logits = logits[..., :-1, :].contiguous().view(-1, vocab_size)
+    labels = labels[..., 1:].contiguous().view(-1)
+    num_items = (labels != ignore_index).sum() if num_items_in_batch is None else num_items_in_batch
+
+    def loss_chunk(token_logits, token_labels):
+        return (
+            F.cross_entropy(
+                token_logits.float(),
+                token_labels,
+                ignore_index=ignore_index,
+                reduction="sum",
+            )
+            / num_items
+        )
+
+    losses = []
+    for offset in range(0, labels.numel(), chunk_tokens):
+        token_logits = logits[offset : offset + chunk_tokens]
+        token_labels = labels[offset : offset + chunk_tokens]
+        if torch.is_grad_enabled() and token_logits.requires_grad:
+            losses.append(checkpoint(loss_chunk, token_logits, token_labels, use_reentrant=False))
+        else:
+            losses.append(loss_chunk(token_logits, token_labels))
+    return torch.stack(losses).sum()
 
 
 def split_prompt_response(text: str) -> tuple[str, str]:

@@ -271,6 +271,9 @@ def train_attention(config: dict):
         task_type=None,
     )
     model = get_peft_model(model, lora)
+    from k2_interp.sft import chunked_causal_lm_loss
+
+    model.get_base_model().loss_function = chunked_causal_lm_loss
     model.enable_input_require_grads()
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     model.config.use_cache = False

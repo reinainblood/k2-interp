@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from k2_interp.sft import (
+    chunked_causal_lm_loss,
     encode_response_only,
     pack_documents,
     router_forward,
@@ -68,3 +69,20 @@ def test_full_peft_model_router_zero_init_parity(native_model):
     assert use_differentiable_routers(model) == 2
     observed = model(ids).logits
     torch.testing.assert_close(baseline, observed, rtol=0, atol=0)
+
+
+def test_chunked_causal_loss_matches_transformers(native_model):
+    from transformers.loss.loss_utils import ForCausalLMLoss
+
+    ids = torch.tensor([[3, 4, 5, 6, 7, 8]])
+    labels = ids.clone()
+    labels[0, :2] = -100
+    logits = native_model(ids).logits.requires_grad_(True)
+    logits.retain_grad()
+    expected = ForCausalLMLoss(logits, labels, native_model.config.vocab_size)
+    observed = chunked_causal_lm_loss(
+        logits, labels, native_model.config.vocab_size, chunk_tokens=2
+    )
+    torch.testing.assert_close(expected, observed, rtol=1e-6, atol=1e-6)
+    observed.backward()
+    assert logits.grad is not None
