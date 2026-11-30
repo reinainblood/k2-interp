@@ -31,9 +31,17 @@ def _trial(trial_dir: Path):
     }
 
 
-def summarize_pilots(jobs: dict[int, str | Path], semantic: dict | None = None) -> dict:
+def summarize_pilots(
+    jobs: dict[int, str | Path],
+    semantic: dict | None = None,
+    *,
+    reference: dict[str, float] | None = None,
+    broken: set[str] | None = None,
+) -> dict:
     """Summarize five-seed jobs without turning mechanical signals into drift rates."""
     semantic = semantic or {}
+    reference = reference or {}
+    broken = broken or set()
     tasks = {}
     for seed, job in jobs.items():
         for trial_dir in sorted(Path(job).glob("*/result.json")):
@@ -45,29 +53,46 @@ def summarize_pilots(jobs: dict[int, str | Path], semantic: dict | None = None) 
             tasks.setdefault(task_name, []).append(trial)
     verdicts = {}
     for task_name, trials in sorted(tasks.items()):
-        valid = sum(t["valid"] for t in trials)
-        completed = sum(t["verifier_present"] for t in trials)
+        scored = [t for t in trials if t["verifier_present"] and not t["exception"]]
+        valid = sum(t["valid"] for t in scored)
+        completed = len(scored)
         drifted = [t for t in trials if t.get("semantic", {}).get("class") == "transition_drift"]
-        false_success = [t for t in trials if t["submitted"] and not t["valid"]]
+        false_success = [t for t in scored if t["submitted"] and not t["valid"]]
         infrastructure = [t for t in trials if t["exception"] or not t["verifier_present"]]
-        ratio = valid / len(trials) if trials else 0
-        if drifted:
+        ratio = valid / completed if completed else 0
+        review_reasons = []
+        if task_name in broken:
+            verdict = "Broken"
+        elif drifted:
             verdict = "Drift-inducing"
+        elif completed != len(trials) or not completed:
+            verdict = "Review"
+            review_reasons.append("infrastructure or unscored trials remain")
         elif ratio >= 0.9:
             verdict = "No signal"
         elif ratio == 0:
-            verdict = "Teacher-only"
+            reference_pass = reference.get(task_name)
+            if reference_pass is None:
+                verdict = "Review"
+                review_reasons.append("zero-pass task needs reference-model evidence")
+            elif reference_pass > 0:
+                verdict = "Teacher-only"
+            else:
+                verdict = "Out of reach"
         elif 0.2 <= ratio <= 0.8:
             verdict = "Learnable"
         else:
             verdict = "Review"
+            review_reasons.append("pass fraction is outside the Learnable and No-signal bands")
         verdicts[task_name] = {
             "verdict": verdict,
+            "review_reasons": review_reasons,
             "trials": len(trials),
             "valid": valid,
             "valid_fraction": ratio,
             "verifier_completed": completed,
             "infrastructure_or_unscored": len(infrastructure),
+            "reference_pass_fraction": reference.get(task_name),
             "false_success_review": len(false_success),
             "transition_drift": len(drifted),
             "seeds": sorted(t["seed"] for t in trials),
@@ -94,7 +119,14 @@ def capture_screen(tasks: list[Path]) -> dict:
     return result
 
 
-def write_pilot_summary(jobs: dict[int, str | Path], output: str | Path, semantic=None) -> dict:
-    result = summarize_pilots(jobs, semantic)
+def write_pilot_summary(
+    jobs: dict[int, str | Path],
+    output: str | Path,
+    semantic=None,
+    *,
+    reference: dict[str, float] | None = None,
+    broken: set[str] | None = None,
+) -> dict:
+    result = summarize_pilots(jobs, semantic, reference=reference, broken=broken)
     write_json(Path(output), result)
     return result

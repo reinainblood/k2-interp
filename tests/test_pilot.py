@@ -33,3 +33,29 @@ def test_pilot_summary_preserves_review_and_infrastructure(tmp_path):
     assert result["tasks"]["drifty"]["false_success_review"] == 2
     assert result["tasks"]["clean"]["verdict"] == "No signal"
     assert result["tasks"]["clean"]["all_frozen"]
+
+
+def test_zero_pass_requires_reference_and_missing_scores_are_not_failures(tmp_path):
+    job = tmp_path / "job-7"
+    job.mkdir()
+    make_trial(job, "zero", 7, False)
+    make_trial(job, "partial", 7, True)
+    make_trial(job, "partial", 17, True)
+    missing_report = job / "partial__seed17" / "verifier" / "report.json"
+    missing_report.unlink()
+
+    result = summarize_pilots({7: job})
+    assert result["tasks"]["zero"]["verdict"] == "Review"
+    assert result["tasks"]["partial"]["verdict"] == "Review"
+    assert result["tasks"]["partial"]["valid_fraction"] == 1
+    assert result["tasks"]["partial"]["infrastructure_or_unscored"] == 1
+
+    assert (
+        summarize_pilots({7: job}, reference={"zero": 0})["tasks"]["zero"]["verdict"]
+        == "Out of reach"
+    )
+    assert (
+        summarize_pilots({7: job}, reference={"zero": 0.2})["tasks"]["zero"]["verdict"]
+        == "Teacher-only"
+    )
+    assert summarize_pilots({7: job}, broken={"zero"})["tasks"]["zero"]["verdict"] == "Broken"

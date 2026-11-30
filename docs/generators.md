@@ -53,3 +53,6 @@ The K2 pilot uses five seeds on `sft_3_1500` with exact frozen trajectories.
 Verdicts are Broken, No signal, Out of reach, Teacher-only, Learnable, and
 Drift-inducing. A generator scales only when at least half its pilot is
 Learnable or Drift-inducing. The held-out geometry family is never trained on.
+Missing verifier reports and infrastructure exceptions are not counted as model
+failures. Zero-pass tasks stay in Review until reference-model results distinguish
+Teacher-only from Out of reach; gate failures are supplied separately as Broken.
