@@ -552,7 +552,7 @@ def _agent_class():
     class K2Agent(BaseAgent):
         """Harbor wrapper around :class:`AgentLoop` for one deployed checkpoint."""
 
-        capabilities = AgentCapabilities()
+        capabilities = AgentCapabilities(reasoning_effort=True)
         options_model = _options_model()
 
         @staticmethod
