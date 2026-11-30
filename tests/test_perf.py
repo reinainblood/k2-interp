@@ -119,6 +119,14 @@ def test_replay_rejects_native_context_overflow_without_compaction(
     monkeypatch.setattr(native_model.config, "max_position_embeddings", 5)
     runtime = Runtime(native_model, tokenizer, {"checkpoint": "test"}, tmp_path)
     with NativeTrace(native_model, CaptureSpec(router=False)) as trace:
+        at_limit = runtime.execute(
+            Sample(id="s", input_ids=[4, 5, 6], continuation_ids=[7, 8]),
+            GenerationSpec(),
+            trace,
+            100,
+            time.monotonic() + 10,
+        )
+        assert len(at_limit["all_token_ids"]) == 5
         with pytest.raises(ValueError, match="context"):
             runtime.execute(
                 Sample(id="s", input_ids=[4, 5, 6], continuation_ids=[7, 8, 9]),
@@ -127,6 +135,48 @@ def test_replay_rejects_native_context_overflow_without_compaction(
                 100,
                 time.monotonic() + 10,
             )
+
+
+def test_chunked_replay_preserves_windowed_capture_values(native_model, tokenizer, tmp_path):
+    runtime = Runtime(native_model, tokenizer, {"checkpoint": "test"}, tmp_path)
+
+    def capture(run_id, replay_chunk_tokens):
+        spec = RunSpec(
+            run_id=run_id,
+            checkpoint="test",
+            samples=[Sample(id="s", input_ids=[4, 5, 6], continuation_ids=[7, 8])],
+            capture=CaptureSpec(
+                router=False,
+                layers=[1],
+                sites=["resid_post"],
+                positions=[1, 3, 4],
+                tensor_dtype="float32",
+            ),
+            replay_chunk_tokens=replay_chunk_tokens,
+            max_seconds=30,
+        )
+        receipt = runtime.run(spec)
+        attempt = receipt["samples"]["s"]["attempt"]
+        result = json.loads((tmp_path / run_id / attempt / "result.json").read_text())
+        values = {}
+        for _, metadata, tensors in iter_records(tmp_path / run_id):
+            for key, tensor in tensors.items():
+                if key == "positions":
+                    continue
+                for row, position in enumerate(metadata["positions"]):
+                    values[(position, key)] = tensor[row]
+        return result, values
+
+    full_result, full_values = capture("single-pass", 100)
+    chunk_result, chunk_values = capture("kv-chunks", 3)
+    assert chunk_result == full_result
+    assert chunk_values.keys() == full_values.keys()
+    assert set(position for position, _ in full_values) == {1, 3, 4}
+    for key in full_values:
+        # Different forward shapes can round BF16/FP32 kernels differently. The
+        # scientific contract is exact context/position alignment with numerical
+        # equivalence, not bitwise identity across unrelated kernel launches.
+        torch.testing.assert_close(chunk_values[key], full_values[key], rtol=1e-5, atol=1e-6)
 
 
 def test_optimized_hooks_and_throttling_preserve_every_capture_value(

@@ -27,7 +27,7 @@ export K2_INTERP_ENDPOINT=https://<your-app>.modal.run
 export MODAL_PROXY_TOKEN_ID=... MODAL_PROXY_TOKEN_SECRET=...
 uv run inspect eval examples/inspect/scicode_synth/task.py \
   --model k2interp/sft_3_1500 \
-  -M trace_dir=logs/k2trace -M max_context=262144 \
+  -M trace_dir=logs/k2trace -M max_context=524288 \
   --log-dir logs
 ```
 
@@ -37,7 +37,7 @@ The model name is the registry checkpoint tag. Model args (`-M`):
 | --- | --- | --- |
 | `endpoint` | `$K2_INTERP_ENDPOINT` | gateway base URL (`--model-base-url` also works) |
 | `capture_router` | `false` | ask for summary routing fields live on every turn |
-| `max_context` | `262144` | sent as `max_context` on every request |
+| `max_context` | `524288` | sent as `max_context` on every request; overflow raises, never compacts |
 | `trace_dir` | `$K2_INTERP_TRACE_DIR` or `logs/k2trace` | root for frozen traces |
 | `request_timeout` | `3600` | seconds per HTTP request |
 

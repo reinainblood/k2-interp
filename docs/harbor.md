@@ -101,6 +101,10 @@ identity is an error; the adapter never retokenizes rendered text to fill it in.
 `capture_router=true` is rejected on this backend. Activation capture remains
 on the reference runtime, using the frozen IDs for teacher-forced replay.
 
+The server is started with `--max-model-len 524288`, matching the pinned model's
+native `max_position_embeddings`. Requests beyond that boundary fail; neither the
+server nor the adapter compacts or silently truncates a trajectory.
+
 The serving lane is not a parity claim. Before using its scores as baselines,
 replay a sample of its trajectories on the full-precision reference runtime and
 compare per-token logprobs under the locked parity protocol.
@@ -137,13 +141,19 @@ restricts to those labels. `--checkpoints spine` and `all` expand as in `batch`.
 | `b2` | `resid_post`, `moe_out` at all 58 MoE layers (or `--layers`) | the impasse, early, and midpoint windows (`--window`) | direction finding, dictionaries, crosscoders |
 | `b3` | `resid_post`, `moe_out` at `--layers` | all | per-token curves on a frozen layer set |
 
-Each sample teacher-forces `final_sequence[:-1]` with the last token as the
-continuation, so prefill captures every position in one forward. Windows are
-absolute positions in `final_sequence`: `impasse` is the last `--window` tokens
-of the final completion; `early` is tokens `window..2*window` of the first
-completion when it can be located in the final prompt; `midpoint` straddles the
-middle of the sequence. Earlier turns are searched for inside the final prompt
-only when at least 8 tokens long, because short completions recur by chance.
+Each sample supplies `final_sequence[:-1]` with the last token as the continuation.
+Replay processes the entire sequence in one forward when it fits, or in bounded
+KV-cached chunks (`RunSpec.replay_chunk_tokens`, default 8,192). It never steps
+through the continuation one token at a time. Capture windows restrict only which
+activations are recorded; they never remove preceding context. Sequences beyond
+524,288 tokens, or the model's native capacity, are rejected without compaction.
+
+Windows are absolute positions in `final_sequence`: `impasse` is the last
+`--window` tokens of the final completion; `early` is tokens `window..2*window` of
+the first completion when it can be located in the final prompt; `midpoint`
+straddles the middle of the sequence. Earlier turns are searched for inside the
+final prompt only when at least 8 tokens long, because short completions recur by
+chance.
 
 Labels on every sample: `outcome`, `benchmark`, `split`, `case_id`, `turns`,
 `final_prompt_length`, `stop` (`submitted`, `idle`, `max_turns` from the adapter;
