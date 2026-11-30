@@ -203,7 +203,7 @@ def save_checkpoint(model, optimizer, scheduler, output: Path, state: dict) -> N
     gpu="H200:8",
     cpu=16,
     memory=262144,
-    timeout=172800,
+    timeout=86400,
     max_containers=2,
     retries=0,
     volumes={
