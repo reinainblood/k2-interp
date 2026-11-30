@@ -57,8 +57,10 @@ terms prohibit training. No TB4-style tasks are synthesized. The authoritative
 ## Execution and parity
 
 - Behavioral rollouts use the pinned SFT3 vLLM lane with IFM high reasoning,
-  temperature 1.0, top-p 0.95, and recorded seeds `{7, 17, 37, 71, 107}`.
-  Captures/replay use full-precision BF16 weights in the reference runtime.
+  temperature 1.0, top-p 0.95, and recorded seeds `{7, 17, 37, 71, 107}`,
+  except when an official benchmark recipe pins otherwise. CritPt uses its
+  official two-turn prompts and temperature 0.0. Captures/replay use
+  full-precision BF16 weights in the reference runtime.
 - Every response preserves actual prompt/completion token IDs and sampled-token
   logprobs. Missing identity is an infrastructure failure, not a model result.
 - Before vLLM scores count, replay at least 32 served responses across short and
