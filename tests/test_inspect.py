@@ -217,7 +217,7 @@ def test_payload_and_reasoning_round_trip(creds):
     # IFM sampling defaults, the shared chat_payload shape, and the gateway contract.
     assert payload["temperature"] == 1.0 and payload["top_p"] == 0.95 and payload["seed"] == 7
     assert payload["chat_template_kwargs"] == {"reasoning_effort": "high"}
-    assert payload["model"] == "sft_3_1500" and payload["max_context"] == 262144
+    assert payload["model"] == "sft_3_1500" and payload["max_context"] == 524288
     assert "capture" not in payload
     ChatRequest.model_validate(payload)
     # Eval-level overrides apply.

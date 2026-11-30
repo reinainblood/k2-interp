@@ -518,7 +518,7 @@ def _options_model():
         max_turns: int = Field(default=60, ge=1)
         max_idle_turns: int = Field(default=3, ge=1)
         max_tokens: int = Field(default=8192, ge=1, le=8192)
-        max_context: int = Field(default=262144, ge=2, le=524288)
+        max_context: int = Field(default=524288, ge=2, le=524288)
         # IFM's recommended sampling. Greedy decoding produces repetition loops
         # that look exactly like impasse, so it is not the default here.
         temperature: float = Field(default=1.0, ge=0, le=5)
