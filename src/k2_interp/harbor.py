@@ -149,6 +149,37 @@ def native_shell_calls(message: dict) -> list[dict] | None:
     return result
 
 
+NATIVE_TOOL_CALL = re.compile(
+    r"<ifm\|tool_call>\s*(?P<name>[A-Za-z_][A-Za-z0-9_-]*)\s*"
+    r"<ifm\|arg_key>(?P<key>[^<]+)</ifm\|arg_key>\s*"
+    r"<ifm\|arg_value>(?P<value>.*?)</ifm\|arg_value>\s*</ifm\|tool_call>",
+    re.DOTALL,
+)
+
+
+def native_markup_tool_calls(content: str, response_id: str) -> list[dict]:
+    """Turn complete native exec/shell/bash markup into strict structured calls."""
+    result = []
+    for index, match in enumerate(NATIVE_TOOL_CALL.finditer(content or "")):
+        name, key = match.group("name"), match.group("key").strip()
+        if name not in ("exec", "shell", "bash") or key not in ("cmd", "command"):
+            continue
+        command = match.group("value").strip()
+        if not command:
+            continue
+        result.append(
+            {
+                "id": f"{response_id}-native-{index}",
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "arguments": json.dumps({"command": command}),
+                },
+            }
+        )
+    return result
+
+
 def truncate(text: str | None, limit: int) -> str:
     if not text:
         return ""
@@ -175,6 +206,13 @@ def normalize_vllm_response(response: dict, checkpoint: str) -> dict:
     logprobs in OpenAI's ``logprobs.content`` list.
     """
     if "k2_interp" in response:
+        choice = response["choices"][0]
+        message = choice.get("message") or {}
+        if not message.get("tool_calls"):
+            calls = native_markup_tool_calls(message.get("content") or "", response["id"])
+            if calls:
+                message["tool_calls"] = calls
+        choice["message"] = message
         return response
     if response.get("model") != checkpoint:
         raise ValueError(f"Endpoint served {response.get('model')!r}, expected {checkpoint!r}")
@@ -194,6 +232,10 @@ def normalize_vllm_response(response: dict, checkpoint: str) -> dict:
     if "reasoning_content" not in message and "reasoning" in message:
         message["reasoning_content"] = message["reasoning"]
     message.setdefault("reasoning_content", "")
+    if not message.get("tool_calls"):
+        calls = native_markup_tool_calls(message.get("content") or "", response["id"])
+        if calls:
+            message["tool_calls"] = calls
     choice["message"] = message
     response["k2_interp"] = {
         "revision": CHECKPOINTS[checkpoint],
