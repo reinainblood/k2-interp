@@ -23,24 +23,28 @@ def test_completion_mask_and_generated_task_selection(tmp_path):
     (trial / "artifacts" / "case" / "test_model.py").write_text(original_test.read_text())
     frozen = {
         "turns": [
-            {"turn": 1, "prompt_token_ids": [1, 2, 3], "completion_token_ids": [10, 11, 12]},
+            {
+                "turn": 1,
+                "prompt_token_ids": [1, 2, 3],
+                "completion_token_ids": [10, 11, 12, 13, 14, 15, 16, 17],
+            },
             {
                 "turn": 2,
-                "prompt_token_ids": [1, 2, 3, 10, 11, 12, 4],
+                "prompt_token_ids": [1, 2, 3, 10, 11, 12, 13, 14, 15, 16, 17, 4],
                 "completion_token_ids": [20, 21],
             },
         ],
-        "final_sequence": [1, 2, 3, 10, 11, 12, 4, 20, 21],
-        "final_prompt_length": 7,
+        "final_sequence": [1, 2, 3, 10, 11, 12, 13, 14, 15, 16, 17, 4, 20, 21],
+        "final_prompt_length": 12,
     }
     (trial / "agent" / "k2trace" / "frozen.json").write_text(json.dumps(frozen))
-    assert completion_loss_mask(frozen) == [0, 0, 0, 1, 1, 1, 0, 1, 1]
-    assert completion_loss_mask(frozen, cut_turn=2) == [0, 0, 0, 0, 0, 0, 0, 1, 1]
+    assert completion_loss_mask(frozen) == [0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1]
+    assert completion_loss_mask(frozen, cut_turn=2) == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1]
 
     selection = select_sft_records([trial], {task.name: task})
     assert len(selection["records"]) == 1
     record = selection["records"][0]
-    assert record["labels"] == [-100, -100, -100, 10, 11, 12, -100, 20, 21]
+    assert record["labels"] == [-100, -100, -100, 10, 11, 12, 13, 14, 15, 16, 17, -100, 20, 21]
     assert record["source_type"] == "k2_clean_pass"
     assert record["provenance"]["capture_screen"] == "passed"
 

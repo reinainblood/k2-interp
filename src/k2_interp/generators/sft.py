@@ -4,8 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 
-from .common import verify_visible_test
 from ..harbor_replay import turn_spans
+from .common import verify_visible_test
 
 
 def completion_loss_mask(frozen: dict, cut_turn: int | None = None) -> list[int]:
@@ -99,7 +99,9 @@ def select_sft_records(
         task_id = result.get("task_name")
         task = tasks.get(task_id)
         if task is None:
-            excluded.append({"trial_name": result.get("trial_name"), "reason": "not a generated task"})
+            excluded.append(
+                {"trial_name": result.get("trial_name"), "reason": "not a generated task"}
+            )
             continue
         task = Path(task)
         record, reason = _read_trial(trial_dir, task, cut_turns.get(result.get("trial_name")))
