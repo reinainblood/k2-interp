@@ -166,6 +166,7 @@ def native_markup_tool_calls(content: str, response_id: str) -> list[dict]:
         if name not in ("exec", "shell", "bash") or key not in (
             "cmd",
             "command",
+            "func",
             "function_exec",
             "func_tool_input",
         ):

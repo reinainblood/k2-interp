@@ -155,6 +155,17 @@ def test_vllm_payload_and_response_preserve_actual_token_identity():
         "command": "cat /workspace/case/satellites.yaml"
     }
 
+    del response["choices"][0]["message"]["tool_calls"]
+    response["choices"][0]["message"]["content"] = (
+        "\n<ifm|tool_calls>\n<ifm|tool_call>exec\n"
+        "<ifm|arg_key>func</ifm|arg_key>\n"
+        "<ifm|arg_value>cd /workspace && ls -la</ifm|arg_value>\n"
+        "</ifm|tool_call>\n</ifm|tool_calls>"
+    )
+    normalized = normalize_vllm_response(response, "sft_3_1500")
+    calls = normalized["choices"][0]["message"]["tool_calls"]
+    assert json.loads(calls[0]["function"]["arguments"]) == {"command": "cd /workspace && ls -la"}
+
     missing = {"model": "sft_3_1500", "choices": [{"message": {}}]}
     with pytest.raises(ValueError, match="token IDs"):
         normalize_vllm_response(missing, "sft_3_1500")
