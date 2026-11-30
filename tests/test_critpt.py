@@ -1,6 +1,6 @@
 import json
 
-from k2_interp.critpt import extract_code, load_inputs, run_task, turn_payloads
+from k2_interp.critpt import extract_code, load_inputs, resume_state, run_task, turn_payloads
 
 
 def test_turn_payloads_preserve_required_empty_thinking_field(tmp_path):
@@ -34,6 +34,29 @@ def test_turn_payloads_preserve_required_empty_thinking_field(tmp_path):
 def test_extract_code_matches_last_fenced_block():
     assert extract_code("before\n```python\nx=1\n```\nafter") == "x=1"
     assert extract_code("x=2") == "x=2"
+
+
+def test_resume_includes_cached_token_and_timing_totals(tmp_path):
+    path = tmp_path / "responses.jsonl"
+    rows = [
+        {
+            "status": "complete",
+            "problem_id": "p1",
+            "seed": 7,
+            "output_tokens": 100,
+            "seconds": 4.0,
+        },
+        {
+            "status": "error",
+            "problem_id": "p2",
+            "seed": 7,
+            "error": {"type": "RuntimeError"},
+        },
+    ]
+    path.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
+    completed, totals = resume_state(path)
+    assert completed == {("p1", 7)}
+    assert totals == {"complete": 1, "error": 0, "output_tokens": 100, "seconds": 4.0}
 
 
 def test_turn2_includes_empty_reasoning_content(monkeypatch):

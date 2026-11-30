@@ -141,6 +141,23 @@ def proxy_token(env_file: str | Path) -> str:
     return values["token"]
 
 
+def resume_state(responses_path: Path) -> tuple[set[tuple[str, int]], dict]:
+    completed = set()
+    totals = {"complete": 0, "error": 0, "output_tokens": 0, "seconds": 0.0}
+    if responses_path.exists():
+        for line in responses_path.read_text().splitlines():
+            if not line.strip():
+                continue
+            result = json.loads(line)
+            if result.get("status") != "complete":
+                continue
+            completed.add((result["problem_id"], result["seed"]))
+            totals["output_tokens"] += result["output_tokens"]
+            totals["seconds"] += result["seconds"]
+    totals["complete"] = len(completed)
+    return completed, totals
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset", required=True)
@@ -161,20 +178,13 @@ def main() -> None:
     responses_path = output / "responses.jsonl"
     submissions_path = output / "submissions.jsonl"
     progress_path = output / "progress.json"
-    completed = set()
-    if responses_path.exists():
-        for line in responses_path.read_text().splitlines():
-            if line.strip():
-                result = json.loads(line)
-                if result.get("status") == "complete":
-                    completed.add((result["problem_id"], result["seed"]))
+    completed, totals = resume_state(responses_path)
     work = [
         (row, seed)
         for seed in args.seeds
         for row in rows
         if (row["problem_id"], seed) not in completed
     ]
-    totals = {"complete": len(completed), "error": 0, "output_tokens": 0, "seconds": 0.0}
 
     def record(result):
         key = (result["problem_id"], result["seed"])
