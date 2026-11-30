@@ -45,7 +45,7 @@ from typing import Any
 
 from .registry import CHECKPOINTS
 
-ADAPTER_VERSION = "0.3.0"
+ADAPTER_VERSION = "0.3.1"
 TRACE_DIR = "k2trace"
 SUBMIT_TOKEN = "SUBMIT"
 FENCE = re.compile(r"```(?:bash|sh|shell)\s*\n(.*?)```", re.DOTALL)
@@ -151,9 +151,12 @@ def native_shell_calls(message: dict) -> list[dict] | None:
 
 NATIVE_TOOL_CALL = re.compile(
     r"<ifm\|tool_call>\s*(?P<name>[A-Za-z_][A-Za-z0-9_-]*)\s*"
-    r"(?:<ifm\|arg_key>[^<]+</ifm\|arg_key>\s*)*"
-    r"<ifm\|arg_key>(?P<key>[^<]+)</ifm\|arg_key>\s*"
-    r"<ifm\|arg_value>(?P<value>.*?)</ifm\|arg_value>\s*</ifm\|tool_call>",
+    r"(?P<body>.*?)</ifm\|tool_call>",
+    re.DOTALL,
+)
+NATIVE_ARG = re.compile(
+    r"<ifm\|arg_key>(?P<key>[^<\n]+?)(?:</ifm\|arg_key>|>)\s*"
+    r"<ifm\|arg_value>(?P<value>.*?)</ifm\|arg_value>",
     re.DOTALL,
 )
 
@@ -162,24 +165,25 @@ def native_markup_tool_calls(content: str, response_id: str) -> list[dict]:
     """Turn complete native exec/shell/bash markup into strict structured calls."""
     result = []
     for index, match in enumerate(NATIVE_TOOL_CALL.finditer(content or "")):
-        name, key = match.group("name"), match.group("key").strip()
-        if name not in ("exec", "shell", "bash") or key not in (
-            "cmd",
-            "command",
-            "func",
-            "function_exec",
-            "func_tool_input",
-        ):
+        name = match.group("name")
+        if name not in ("exec", "shell", "bash"):
             continue
-        raw = match.group("value").strip()
-        if key == "func_tool_input":
-            try:
-                arguments = json.loads(raw)
-            except json.JSONDecodeError:
+        arguments_found = [
+            (arg.group("key").strip(), arg.group("value").strip())
+            for arg in NATIVE_ARG.finditer(match.group("body"))
+        ]
+        command = None
+        for key, raw in arguments_found:
+            if key not in ("cmd", "command", "func", "function_exec", "func_tool_input"):
                 continue
-            command = arguments.get("command") if isinstance(arguments, dict) else None
-        else:
-            command = raw
+            if key == "func_tool_input":
+                try:
+                    arguments = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                command = arguments.get("command") if isinstance(arguments, dict) else None
+            else:
+                command = raw
         if not isinstance(command, str):
             continue
         command = command.strip()
