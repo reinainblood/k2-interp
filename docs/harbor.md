@@ -142,11 +142,17 @@ restricts to those labels. `--checkpoints spine` and `all` expand as in `batch`.
 | `b3` | `resid_post`, `moe_out` at `--layers` | all | per-token curves on a frozen layer set |
 
 Each sample supplies `final_sequence[:-1]` with the last token as the continuation.
-Replay processes the entire sequence in one forward when it fits, or in bounded
-KV-cached chunks (`RunSpec.replay_chunk_tokens`, default 8,192). It never steps
-through the continuation one token at a time. Capture windows restrict only which
-activations are recorded; they never remove preceding context. Sequences beyond
-524,288 tokens, or the model's native capacity, are rejected without compaction.
+Replay preserves the original prompt prefill, then processes the continuation in
+one forward or bounded KV-cached chunks (`RunSpec.replay_chunk_tokens`, default
+8,192). Long prompts are chunked on the same bound. It never steps through the
+continuation one token at a time. Capture windows restrict only which activations
+are recorded; they never remove preceding context. Sequences beyond 524,288
+tokens, or the model's native capacity, are rejected without compaction.
+
+For the usual Harbor sample with one continuation token, this is exactly the
+legacy two-forward schedule. Multi-token continuation batching can change MoE
+routing through kernel-shape roundoff; do not mix those captures with
+token-stepped captures as though the values were bitwise-identical.
 
 Windows are absolute positions in `final_sequence`: `impasse` is the last
 `--window` tokens of the final completion; `early` is tokens `window..2*window` of

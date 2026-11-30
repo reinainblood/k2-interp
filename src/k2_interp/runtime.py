@@ -291,24 +291,31 @@ class Runtime:
         progress_every_tokens: int,
         progress_every_seconds: float,
     ) -> dict:
-        """Replay the full context in bounded KV-cached chunks, never per-token steps."""
+        """Replay full context in KV-cached chunks, preserving the prompt boundary."""
         all_ids = prompt + continuation
         total = len(all_ids)
         target_start = len(prompt) - 1
         cached = None
         scores = []
+        start = 0
+        step = 0
         last_commit_step = 0
         last_commit_time = time.monotonic()
-        for start in range(0, total, replay_chunk_tokens):
+        while start < total:
             if time.monotonic() >= deadline:
                 raise TimeoutError("Run wall-time limit reached; partial trace retained")
             end = min(total, start + replay_chunk_tokens)
-            step = start // replay_chunk_tokens
+            if start < len(prompt):
+                # Keep the original prefill intact. Besides avoiding a second
+                # kernel-shape change, this makes the usual Harbor case (one
+                # continuation token) identical to the legacy two-forward replay.
+                end = min(end, len(prompt))
             forward_ids = all_ids[start:end]
+            phase = "prefill" if end <= len(prompt) else "teacher_forced"
             trace.begin(
                 list(range(start, end)),
                 step=step,
-                phase="teacher_forced",
+                phase=phase,
                 token_ids=forward_ids,
             )
             target_begin = max(start, target_start)
@@ -340,7 +347,7 @@ class Runtime:
                     "output_logprobs": tuple(scores),
                     "processed_tokens": end,
                     "step": step,
-                    "phase": "teacher_forced",
+                    "phase": phase,
                 }
                 trace.sink.generation_progress = progress
                 now = time.monotonic()
@@ -365,6 +372,8 @@ class Runtime:
                     trace.sink.checkpoint()
                 if commit_progress:
                     last_commit_step, last_commit_time = step, now
+            start = end
+            step += 1
         if len(scores) != len(continuation):
             raise AssertionError("Teacher-forced logprob alignment mismatch")
         eos = self.model.generation_config.eos_token_id
