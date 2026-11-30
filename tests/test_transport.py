@@ -28,7 +28,9 @@ class Client:
 
 def test_result_poll_retries_get_without_resubmitting_generation():
     client = Client()
-    response, redirects = post_with_result_poll(client, "https://example.modal.run", {}, {}, sleep=lambda _: None)
+    response, redirects = post_with_result_poll(
+        client, "https://example.modal.run", {}, {}, sleep=lambda _: None
+    )
     assert response.status_code == 200
     assert redirects == 1
     assert client.posts == 1

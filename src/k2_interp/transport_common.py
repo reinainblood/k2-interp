@@ -5,7 +5,6 @@ from __future__ import annotations
 import time
 from urllib.parse import urljoin, urlsplit
 
-
 REDIRECTS = {301, 302, 303, 307, 308}
 
 
@@ -28,5 +27,7 @@ def post_with_result_poll(client, base_url, headers, payload, *, max_polls=120, 
     else:
         raise RuntimeError(f"Result polling exceeded {max_polls} attempts")
     if response.status_code >= 400:
-        raise RuntimeError(f"Endpoint returned HTTP {response.status_code}; response body retained remotely")
+        raise RuntimeError(
+            f"Endpoint returned HTTP {response.status_code}; response body retained remotely"
+        )
     return response, redirects
