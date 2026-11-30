@@ -152,7 +152,9 @@ def serve():
     raise TimeoutError("vLLM startup exceeded 1750 seconds")
 
 
-@app.function(image=transport_image, secrets=[proxy], volumes={"/artifacts": artifacts}, timeout=3600)
+@app.function(
+    image=transport_image, secrets=[proxy], volumes={"/artifacts": artifacts}, timeout=3600
+)
 def smoke(base_url: str, run_id: str):
     """Authenticated public-prompt identity smoke; saves frozen inputs privately."""
     import httpx
