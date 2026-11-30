@@ -144,7 +144,7 @@ def parser():
     replay.add_argument("--sites", nargs="*")
     replay.add_argument("--max-bytes", type=int, default=2_000_000_000)
     replay.add_argument("--max-seconds", type=int, default=86400)
-    replay.add_argument("--max-context", type=int, default=262144)
+    replay.add_argument("--max-context", type=int, default=524288)
     replay.add_argument("--per-trial", action="store_true")
     replay.add_argument(
         "--outcomes", nargs="*", help="Keep only these labels (bailed/wrong/pushed)"
@@ -166,7 +166,7 @@ def parser():
     ireplay.add_argument("--sites", nargs="*")
     ireplay.add_argument("--max-bytes", type=int, default=2_000_000_000)
     ireplay.add_argument("--max-seconds", type=int, default=86400)
-    ireplay.add_argument("--max-context", type=int, default=262144)
+    ireplay.add_argument("--max-context", type=int, default=524288)
     ireplay.add_argument("--per-trial", action="store_true")
     ireplay.add_argument(
         "--outcomes", nargs="*", help="Keep only these labels (solved/partial/wrong/bailed)"

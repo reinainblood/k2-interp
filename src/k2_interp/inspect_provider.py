@@ -198,7 +198,7 @@ class K2InterpAPI(ModelAPI):
         config: GenerateConfig | None = None,
         endpoint: str | None = None,
         capture_router: bool = False,
-        max_context: int = 262144,
+        max_context: int = 524288,
         trace_dir: str | None = None,
         request_timeout: int = 3600,
         stream: bool = False,
