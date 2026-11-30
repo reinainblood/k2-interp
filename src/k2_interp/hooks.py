@@ -23,6 +23,7 @@ class NativeTrace(AbstractContextManager):
         observers: dict | None = None,
         transforms: dict | None = None,
         telemetry=None,
+        _legacy_register_all=False,
     ):
         self.model, self.spec, self.sink = model, spec, sink
         self.interventions = interventions or []
@@ -30,6 +31,7 @@ class NativeTrace(AbstractContextManager):
         self.observers = observers or {}
         self.transforms = transforms or {}
         self.telemetry = telemetry
+        self._legacy_register_all = _legacy_register_all
         self.handles, self.originals = [], []
         self.positions = []
         self.token_ids = None
@@ -199,6 +201,15 @@ class NativeTrace(AbstractContextManager):
 
         return hook
 
+    def _needed(self, layer: int, site: str) -> bool:
+        return (
+            self._legacy_register_all
+            or (layer in self.spec.layers and site in self.spec.sites)
+            or any(p.layer == layer and p.site == site for p in self.interventions)
+            or (layer, site) in self.observers
+            or (layer, site) in self.transforms
+        )
+
     def _post(self, layer, site):
         def hook(module, args, result):
             if isinstance(result, tuple):
@@ -273,22 +284,29 @@ class NativeTrace(AbstractContextManager):
                     (block.post_attention_layernorm, "resid_mid"),
                     (block.mlp, "moe_in"),
                 ):
-                    self.handles.append(
-                        module.register_forward_pre_hook(self._pre(i, site), with_kwargs=True)
-                    )
+                    if self._needed(i, site):
+                        self.handles.append(
+                            module.register_forward_pre_hook(self._pre(i, site), with_kwargs=True)
+                        )
                 for module, site in (
                     (block.self_attn, "attn_out"),
                     (block.mlp, "moe_out"),
                     (block, "resid_post"),
                 ):
-                    self.handles.append(module.register_forward_hook(self._post(i, site)))
-                if hasattr(block.mlp, "shared_experts"):
+                    if self._needed(i, site):
+                        self.handles.append(module.register_forward_hook(self._post(i, site)))
+                if hasattr(block.mlp, "shared_experts") and self._needed(i, "shared_out"):
                     self.handles.append(
                         block.mlp.shared_experts.register_forward_hook(self._post(i, "shared_out"))
                     )
                 if hasattr(block.mlp, "experts"):
-                    self.handles.append(block.mlp.register_forward_pre_hook(self._moe_pre(i)))
-                    self.handles.append(block.mlp.register_forward_hook(self._moe_post(i)))
+                    if self._legacy_register_all or (
+                        i in self.spec.layers
+                        and (self.spec.expert_outputs or self.spec.expert_output_norms)
+                    ):
+                        self.handles.append(block.mlp.register_forward_pre_hook(self._moe_pre(i)))
+                    if self._legacy_register_all or self.spec.router:
+                        self.handles.append(block.mlp.register_forward_hook(self._moe_post(i)))
                     if (
                         self.spec.expert_outputs or self.spec.expert_output_norms
                     ) and i in self.spec.layers:
