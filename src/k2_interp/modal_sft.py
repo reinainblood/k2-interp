@@ -26,7 +26,8 @@ DATASET_REVISION = "4d4dbbe65e478a2ca179c4cce43b5e1f051aacd2"
 TOKEN_BUDGET = 100_000_000
 STEP_TOKENS = 32768
 
-app = modal.App("k2-interp-sft-training")
+APP_NAME = "k2-interp-sft-training-" + os.environ.get("K2_SFT_APP_VERSION", "v2")
+app = modal.App(APP_NAME)
 weights = modal.Volume.from_name("k2-interp-weights", environment_name=ENVIRONMENT)
 legacy = modal.Volume.from_name("k2-horizon-bf16-weights", environment_name=ENVIRONMENT)
 data_volume = modal.Volume.from_name(
