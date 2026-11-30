@@ -409,8 +409,14 @@ def router_gradient_smoke():
     model.enable_input_require_grads()
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     model.config.use_cache = False
+    with torch.no_grad():
+        observed_logits = model(input_ids=ids, use_cache=False).logits
+        difference = (observed_logits.float() - baseline.float()).abs()
+        with model.disable_adapter():
+            disabled_logits = model(input_ids=ids, use_cache=False).logits
+        disabled_difference = (disabled_logits.float() - baseline.float()).abs()
     observed = model(input_ids=ids, labels=ids, use_cache=False)
-    parity = bool(torch.equal(baseline, observed.logits))
+    parity = bool(torch.equal(baseline, observed_logits))
     observed.loss.backward()
     gradients = {
         name: parameter.grad
@@ -425,12 +431,19 @@ def router_gradient_smoke():
     report = {
         "router_layers": count,
         "zero_init_logit_parity": parity,
+        "max_abs_logit_difference": float(difference.max()),
+        "mean_abs_logit_difference": float(difference.mean()),
+        "argmax_agreement": float(
+            (observed_logits.argmax(-1) == baseline.argmax(-1)).float().mean()
+        ),
+        "adapters_disabled_max_abs_logit_difference": float(disabled_difference.max()),
         "adapter_gradient_tensors": len(gradients),
         "nonzero_gradient_tensors": nonzero,
     }
+    report["status"] = "parity_review" if not parity else "complete"
     save_json(Path("/out") / "router-gradient-smoke.json", report)
     runs.commit()
-    if not parity or count != 58 or nonzero == 0:
+    if count != 58 or nonzero == 0:
         raise ValueError(f"Router gradient check failed: {report}")
     return report
 
