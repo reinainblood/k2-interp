@@ -1,0 +1,80 @@
+import json
+
+from k2_interp.critpt import extract_code, load_inputs, run_task, turn_payloads
+
+
+def test_turn_payloads_preserve_required_empty_thinking_field(tmp_path):
+    dataset = tmp_path / "data.jsonl"
+    dataset.write_text(
+        "\n".join(
+            json.dumps(
+                {
+                    "problem_id": f"p{i}",
+                    "problem": "Prove it.",
+                    "code_template": "def solve():\n    pass",
+                }
+            )
+            for i in range(70)
+        )
+        + "\n"
+    )
+    prompts_dir = tmp_path / "prompts"
+    prompts_dir.mkdir()
+    (prompts_dir / "turn1.yaml").write_text("system: system text\nuser: '{problem}'")
+    (prompts_dir / "turn2.yaml").write_text("user: '{code_template}'")
+    rows, prompts = load_inputs(dataset, prompts_dir)
+    first, second = turn_payloads(rows[0], 7, prompts)
+    assert first["messages"][0]["content"] == "system text"
+    assert first["messages"][1]["content"] == "Prove it."
+    assert second["seed"] == 7
+    assert second["return_token_ids"] is True
+    assert second["logprobs"] is True
+
+
+def test_extract_code_matches_last_fenced_block():
+    assert extract_code("before\n```python\nx=1\n```\nafter") == "x=1"
+    assert extract_code("x=2") == "x=2"
+
+
+def test_turn2_includes_empty_reasoning_content(monkeypatch):
+    calls = []
+
+    def response(content):
+        return {
+            "id": f"chatcmpl-{len(calls)}",
+            "model": "sft_3_1500",
+            "prompt_token_ids": [1, 2],
+            "choices": [
+                {
+                    "message": {"role": "assistant", "content": content},
+                    "token_ids": [3],
+                    "logprobs": {"content": [{"token": "3", "logprob": -0.1}]},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {"completion_tokens": 1},
+        }
+
+    def post(client, base_url, payload):
+        calls.append(payload)
+        return response("Final Answer: 1.23" if len(calls) == 1 else "```python\nx=1\n```")
+
+    monkeypatch.setattr("k2_interp.critpt.post_with_redirects", post)
+    prompts = {
+        "turn1": {"system": "system", "user": "{problem}"},
+        "turn2": {"user": "{code_template}"},
+    }
+    result = run_task(
+        {"problem_id": "p1", "problem": "Prove it.", "code_template": "x=1"},
+        7,
+        prompts,
+        "https://example.modal.run",
+        "secret",
+    )
+    assert result["status"] == "complete"
+    assert calls[1]["messages"][2] == {
+        "role": "assistant",
+        "content": "Final Answer: 1.23",
+        "reasoning_content": "",
+    }
+    assert result["submission"]["generated_code"] == "```python\nx=1\n```"
