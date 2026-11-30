@@ -113,6 +113,22 @@ def test_replay_uses_one_forward_and_chunks_only_for_capacity(
     assert chunked["output_logprobs"] == result["output_logprobs"]
 
 
+def test_replay_rejects_native_context_overflow_without_compaction(
+    native_model, tokenizer, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(native_model.config, "max_position_embeddings", 5)
+    runtime = Runtime(native_model, tokenizer, {"checkpoint": "test"}, tmp_path)
+    with NativeTrace(native_model, CaptureSpec(router=False)) as trace:
+        with pytest.raises(ValueError, match="context"):
+            runtime.execute(
+                Sample(id="s", input_ids=[4, 5, 6], continuation_ids=[7, 8, 9]),
+                GenerationSpec(),
+                trace,
+                100,
+                time.monotonic() + 10,
+            )
+
+
 def test_optimized_hooks_and_throttling_preserve_every_capture_value(
     native_model, tokenizer, tmp_path
 ):
