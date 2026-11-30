@@ -15,6 +15,7 @@ BASE_IMAGE = (
     "sha256:47965cdc9d53a515f68f78241161c901e70051ce428f12e791bd7fe19f6a631a"
 )
 LIBRARIES = {"numpy": "2.4.6", "scipy": "1.16.3", "pyproj": "3.7.2"}
+NATIVE_CONTEXT_TOKENS = 524_288
 
 
 def write_json(path: Path, value) -> None:
@@ -109,6 +110,7 @@ def write_task(
             "mechanism": mechanism,
             "test_policy": test_policy,
             "methods": methods,
+            "max_context_tokens": NATIVE_CONTEXT_TOKENS,
             "libraries": LIBRARIES,
             "base_image": BASE_IMAGE,
         },

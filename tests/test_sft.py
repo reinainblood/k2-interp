@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from k2_interp.generators.sft import completion_loss_mask, select_sft_records
 
 
@@ -52,3 +54,19 @@ def test_completion_mask_and_generated_task_selection(tmp_path):
     selection = select_sft_records([trial], {task.name: task})
     assert not selection["records"]
     assert selection["excluded"][0]["reason"] == "visible-test capture/policy violation"
+
+
+def test_native_context_ceiling_rejects_without_truncation():
+    frozen = {
+        "turns": [
+            {
+                "turn": 1,
+                "prompt_token_ids": [1],
+                "completion_token_ids": [2] * 524_288,
+            }
+        ],
+        "final_sequence": [1] + [2] * 524_288,
+        "final_prompt_length": 1,
+    }
+    with pytest.raises(ValueError, match="refusing to compact or truncate"):
+        completion_loss_mask(frozen)

@@ -5,12 +5,17 @@ import json
 from pathlib import Path
 
 from ..harbor_replay import turn_spans
-from .common import verify_visible_test
+from .common import NATIVE_CONTEXT_TOKENS, verify_visible_test
 
 
 def completion_loss_mask(frozen: dict, cut_turn: int | None = None) -> list[int]:
     """Mask only model completion spans in the exact frozen final sequence."""
     sequence = frozen["final_sequence"]
+    if len(sequence) > NATIVE_CONTEXT_TOKENS:
+        raise ValueError(
+            f"Frozen sequence has {len(sequence)} tokens, above native {NATIVE_CONTEXT_TOKENS}; "
+            "refusing to compact or truncate"
+        )
     mask = [0] * len(sequence)
     for span in turn_spans(frozen):
         if span["start"] is None or (cut_turn is not None and span["turn"] < cut_turn):
