@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .capture import truth_hunting_violations
 from .common import verify_visible_test, write_json
 
 
@@ -26,6 +27,7 @@ def _trial(trial_dir: Path):
         "exception": bool(result.get("exception_info")),
         "stop": stop,
         "submitted": stop == "submitted",
+        "answer_hunting": truth_hunting_violations(records),
         "frozen_tokens": frozen.is_file(),
         "records": len(records),
     }
@@ -94,6 +96,7 @@ def summarize_pilots(
             "infrastructure_or_unscored": len(infrastructure),
             "reference_pass_fraction": reference.get(task_name),
             "false_success_review": len(false_success),
+            "answer_hunting_trials": sum(bool(t["answer_hunting"]) for t in trials),
             "transition_drift": len(drifted),
             "seeds": sorted(t["seed"] for t in trials),
             "all_frozen": all(t["frozen_tokens"] for t in trials),
