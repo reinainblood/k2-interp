@@ -234,6 +234,20 @@ def test_loop_runs_commands_then_submits(tmp_path):
     assert result.n_output_tokens == 6
 
 
+def test_loop_awaits_async_transport(tmp_path):
+    class AsyncServer(FakeServer):
+        async def __call__(self, messages):
+            return super().__call__(messages)
+
+    async def execute(command):
+        return ExecOutcome("ok", "", 0)
+
+    loop = AgentLoop(AsyncServer(["SUBMIT"]), execute, tmp_path / "k2trace")
+    result = asyncio.run(loop.run("Solve the case."))
+    assert result.stop == "submitted"
+    assert result.turns == 1
+
+
 def test_loop_idle_nudge_and_stop(tmp_path):
     result, _, server, seen = run_loop(
         tmp_path,

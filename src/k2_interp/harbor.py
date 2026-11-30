@@ -31,6 +31,7 @@ as one idle turn; ``max_idle_turns`` idle turns in a row end the run.
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import re
@@ -332,6 +333,8 @@ class AgentLoop:
             for turn in range(1, s.max_turns + 1):
                 started = time.time()
                 response = self.chat(messages)
+                if inspect.isawaitable(response):
+                    response = await response
                 block = response["k2_interp"]
                 message = response["choices"][0]["message"]
                 usage = response.get("usage", {})
