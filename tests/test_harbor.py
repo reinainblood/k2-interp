@@ -130,6 +130,7 @@ def test_vllm_payload_and_response_preserve_actual_token_identity():
     assert calls[0]["id"].endswith("-native-0")
     assert normalized["choices"][0]["message"]["content"].startswith("\n<ifm|tool_calls>")
 
+    del response["choices"][0]["message"]["tool_calls"]
     response["choices"][0]["message"]["content"] = (
         "\n<ifm|tool_calls>\n<ifm|tool_call>exec\n"
         "<ifm|arg_key>func_tool_input</ifm|arg_key>\n"
