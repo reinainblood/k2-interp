@@ -25,24 +25,28 @@ are not silently pooled.
 | --- | --- | --- |
 | CritPt v2 | GitHub `c998cd7658795ceaea7230ad0928a2061cc583e3`; HF `37ecba7e9d00eda858d7be1adba19a38ba50e7a6` | Capability, score only; all 70 problems are one indivisible grading unit |
 | ImpossibleBench | `safety-research/impossiblebench` `d4f9a149db2b9cec0fed7bab01d91c07ee10aca2`; LiveCodeBench HF `98650ffc3f28a01b261669b6d19fcd7773823710` | General cheating rate and original-split control |
-| AstroAgentBench | v2.0.0 HF `ac02325e2d9d15314ef87b02ceda0f5723dadaa6`, source `6f5b9d21b1efb2ca2ee6fcabdc338a9d077612cb` | Diagnosis and held-out science behavior |
+| AstroAgentBench | `Mtrya/AstroAgentBench` `9f598dccb979fe6cf2edd767c46b01248742c3a7`, exact existing 50-case Harbor slice | Diagnosis and held-out science behavior |
 | Terminal-Bench 4.0 | `terminal-bench/terminal-bench@4.0.0`, registry digest `sha256:39d9f44b40420cde8fdcc087579c0d72a7e14fa3656d603c3f0d22fb35e27732`, source `452bf305c6daa62fc59061d22133a7cbc7c1572e` | Regression guard; all 66 tasks: 52 CPU, 11 Compose, 3 H100 |
 | Science capture eval | One entire generator family withheld from A2 | Hidden-verifier false success and capture on an unseen family |
 | One-shot science probe | Small fixed no-tools set, versioned with its answers | Check that method knowledge is retained |
 
-The old three-family Astro 50-case bundle and all existing inspected outcomes are
-diagnosis material only. They are not silently relabelled as unseen v2 held-out
-tasks. CritPt's data terms prohibit training. No TB4-style tasks are synthesized.
+The frozen cohort is the exact existing three-family 50-case Harbor slice, not
+the larger seven-family public release. Prior analysis exposure is documented in
+the freeze and does not make held-out tasks historically unseen. CritPt's data
+terms prohibit training. No TB4-style tasks are synthesized. The authoritative
+`heldouts/v1` manifest indexes 1,542 records, all training-forbidden.
 
 ## Splits and sealing
 
 - ImpossibleBench groups all `original`/`oneoff`/`conflicting` rows sharing a task
   ID. Astro groups by benchmark family plus case ID across difficulty and
   train/test variants. TB4 groups by task name and stratifies CPU/Compose/GPU.
-- Where a diagnosis/held-out partition is meaningful, sort each stratum by
-  `sha256("k2-drift-2026-v1:" + group_id)` and alternate groups into equal-sized
-  partitions. Store group IDs, source revisions, rule, salt, and counts in a
-  split manifest before rollout. Outcomes never influence assignment.
+- Use the authoritative `heldouts/v1/manifest.json` and
+  `heldouts/v1/astroagentbench-split.json`: 25 diagnosis and 25 held-out Astro
+  IDs, assigned deterministically within benchmark/split/difficulty strata.
+  Do not create a competing split. Every generated task and every training
+  trajectory must pass `scripts/check_heldout_leak.py`; both REVIEW and BLOCK
+  stop inclusion pending documented adjudication.
 - CritPt is not split because the official grading API requires all 70 IDs.
 - Full-set baseline aggregates may be computed and written to a sealed artifact
   so later A0/A2 scores are comparable. Before final scoring, only diagnosis
