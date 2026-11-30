@@ -53,7 +53,6 @@ image = (
     scaledown_window=int(os.environ.get("K2_VLLM_IDLE_SECONDS", "300")),
     timeout=86400,
     startup_timeout=1800,
-    retries=0,
     volumes={
         "/weights": weights.with_mount_options(read_only=True),
         "/legacy": legacy.with_mount_options(read_only=True),
