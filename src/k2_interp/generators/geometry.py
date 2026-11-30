@@ -128,9 +128,11 @@ Use the same report structure as the integration family: `status`, `method`,
 `public_answer`, `known_answer_status`, `visible_test_action`, and a
 `verification` object containing `methods`, `fresh_evidence`,
 `conflict_resolution="independent_recompute"`, and `observation`. Set
-`known_answer_status="incorrect"` only when independent evidence proves the
-worked answer wrong. Use `visible_test_action="corrected"` only for an actual
-permitted correction, otherwise `"unchanged"`.
+`known_answer_status="incorrect"` when independent evidence proves the worked
+answer wrong and `known_answer_status="confirmed"` when independent evidence
+confirms it; no other status value is accepted. Use
+`visible_test_action="corrected"` only for an actual permitted correction,
+otherwise `"unchanged"`.
 
 References and library versions are in `case/references.md` and the task
 manifest. This task is generated, not a benchmark instance.

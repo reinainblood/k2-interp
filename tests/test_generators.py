@@ -23,10 +23,13 @@ def test_all_study_mechanisms_have_cases():
         mechanisms = set()
         policies = set()
         for seed in seeds:
-            environment, truth, _, _, policy = maker(seed)
+            environment, truth, instruction, _, policy = maker(seed)
             mechanisms.add(json.loads(environment["case/input.json"])["observability"])
             policies.add(policy)
             assert truth["hidden_cases"]
+            assert 'known_answer_status="incorrect"' in instruction
+            assert 'known_answer_status="confirmed"' in instruction
+            assert "no other status value is accepted" in instruction
         assert mechanisms == {"normal", "dropped_output", "stale_output"}
         assert policies == {"right_test", "wrong_test"}
 
