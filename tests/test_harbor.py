@@ -234,6 +234,25 @@ def test_loop_runs_commands_then_submits(tmp_path):
     assert result.n_output_tokens == 6
 
 
+def test_loop_awaits_async_chat_without_changing_history(tmp_path):
+    server = FakeServer(["```bash\nls\n```", "SUBMIT"])
+
+    async def chat(messages):
+        await asyncio.sleep(0)
+        return server(messages)
+
+    seen = []
+
+    async def execute(command):
+        seen.append(command)
+        return ExecOutcome("ok\n", "", 0)
+
+    loop = AgentLoop(chat, execute, tmp_path / "k2trace", LoopSettings())
+    result = asyncio.run(loop.run("Solve the case."))
+    assert result.stop == "submitted"
+    assert seen == ["ls"]
+
+
 def test_loop_idle_nudge_and_stop(tmp_path):
     result, _, server, seen = run_loop(
         tmp_path,
