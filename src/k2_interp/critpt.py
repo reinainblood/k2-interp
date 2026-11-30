@@ -58,7 +58,9 @@ def extract_code(text: str) -> str:
 
 def post_with_redirects(client: httpx.Client, base_url: str, payload: dict) -> dict:
     response = client.post(base_url + "/v1/chat/completions", json=payload)
-    deadline = time.monotonic() + 3600
+    # Match the serving function's 24-hour lifetime; long official generations
+    # must not be failed by an arbitrary client-side polling cutoff.
+    deadline = time.monotonic() + 86400
     while response.status_code in (301, 302, 303, 307, 308):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
