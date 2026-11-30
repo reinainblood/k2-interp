@@ -436,7 +436,7 @@ def write_specs(specs: list[RunSpec], output: str | Path) -> list[Path]:
     paths = []
     for spec in specs:
         path = output / f"{spec.checkpoint}--{spec.run_id}.json"
-        atomic_json(path, spec.model_dump())
+        atomic_json(path, spec.model_dump(exclude_none=True))
         paths.append(path)
     index = output / "index.json"
     atomic_json(
