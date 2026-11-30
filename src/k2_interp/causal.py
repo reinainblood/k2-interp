@@ -30,10 +30,18 @@ def score(
     transforms=None,
     observers=None,
     max_context=8192,
+    model_produced_mask=None,
 ):
     prompt, continuation = token_inputs(runtime.tokenizer, sample)
     if not continuation:
         raise ValueError("Causal scoring requires a fixed continuation")
+    mask = (
+        model_produced_mask
+        if model_produced_mask is not None
+        else sample.continuation_loss_mask or [True] * len(continuation)
+    )
+    if len(mask) != len(continuation) or not any(mask):
+        raise ValueError("model_produced_mask must align with and select continuation tokens")
     ids = prompt + continuation[:-1]
     if len(ids) + 1 > max_context:
         raise ValueError("Causal scoring exceeds context bound")
@@ -58,6 +66,10 @@ def score(
         expected = torch.tensor(continuation, device=logits.device)
         logp = logits.log_softmax(-1)
         token_scores = logp.gather(-1, expected[:, None]).squeeze(-1)
+        token_entropy = -(logp.exp() * logp).sum(-1)
+        gold_rank = 1 + (logp > token_scores[:, None]).sum(-1)
+        selected = torch.tensor(mask, device=token_scores.device, dtype=torch.bool)
+        masked_scores = token_scores[selected]
         if len(trace.applied) != len(patches or []):
             raise ValueError("An intervention did not fire at the requested layer/position")
         if any(
@@ -69,6 +81,12 @@ def score(
         "sum_logprob": float(token_scores.sum()),
         "mean_logprob": float(token_scores.mean()),
         "token_logprobs": token_scores.tolist(),
+        "token_entropy": token_entropy.tolist(),
+        "gold_rank": gold_rank.tolist(),
+        "model_produced_mask": list(mask),
+        "masked_sum_logprob": float(masked_scores.sum()),
+        "masked_mean_logprob": float(masked_scores.mean()),
+        "masked_tokens": int(selected.sum()),
         "input_ids_sha256": digest(prompt),
         "continuation_ids": continuation,
     }, logp.cpu()

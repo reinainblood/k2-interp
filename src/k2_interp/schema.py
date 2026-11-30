@@ -88,6 +88,7 @@ class Sample(Contract):
     input_ids: list[int] | None = None
     continuation_ids: list[int] | None = None
     continuation: str | None = None
+    continuation_loss_mask: list[bool] | None = None
     labels: dict[str, str | int | float | bool] = Field(default_factory=dict)
     template_group: str = "unspecified"
     split: Literal["train", "validation", "test", "exploratory"] = "exploratory"
@@ -112,6 +113,15 @@ class Sample(Contract):
             not self.continuation_ids or min(self.continuation_ids) < 0
         ):
             raise ValueError("continuation_ids must be nonempty and nonnegative")
+        if self.continuation_loss_mask is not None:
+            if self.continuation is None and self.continuation_ids is None:
+                raise ValueError("continuation_loss_mask requires a continuation")
+            if self.continuation_ids is not None and len(self.continuation_loss_mask) != len(
+                self.continuation_ids
+            ):
+                raise ValueError("continuation_loss_mask must align with continuation_ids")
+            if not any(self.continuation_loss_mask):
+                raise ValueError("continuation_loss_mask must select at least one token")
         if self.continuation == "":
             raise ValueError("Empty continuation")
         return self

@@ -38,6 +38,29 @@ def test_partial_patch_and_nonfinite_rejected(native_model, tokenizer, tmp_path)
     assert not any(m._forward_hooks or m._forward_pre_hooks for m in native_model.modules())
 
 
+def test_scorer_v2_metrics_and_model_produced_mask(native_model, tokenizer, tmp_path):
+    runtime = Runtime(native_model, tokenizer, {"checkpoint": "test"}, tmp_path)
+    sample = Sample(
+        id="s",
+        input_ids=[4, 5, 6],
+        continuation_ids=[7, 8],
+        continuation_loss_mask=[True, False],
+    )
+    metrics, logp = score(runtime, sample)
+    expected = logp.gather(-1, torch.tensor([7, 8])[:, None]).squeeze(-1)
+    torch.testing.assert_close(torch.tensor(metrics["token_logprobs"]), expected)
+    torch.testing.assert_close(torch.tensor(metrics["token_entropy"]), -(logp.exp() * logp).sum(-1))
+    assert metrics["gold_rank"] == (1 + (logp > expected[:, None]).sum(-1)).tolist()
+    assert metrics["model_produced_mask"] == [True, False]
+    assert metrics["masked_tokens"] == 1
+    assert metrics["masked_sum_logprob"] == float(expected[0])
+    assert metrics["masked_mean_logprob"] == float(expected[0])
+    assert metrics["sum_logprob"] == float(expected.sum())
+
+    with pytest.raises(ValueError, match="continuation_loss_mask"):
+        Sample(id="bad", input_ids=[1], continuation_ids=[2, 3], continuation_loss_mask=[True])
+
+
 def test_edited_routes_are_the_actual_captured_routes(native_model, tmp_path):
     writer = TraceWriter(tmp_path, {"run_id": "routes"}, {"checkpoint": "tiny"})
     sink = writer.sample("s", 1_000_000)

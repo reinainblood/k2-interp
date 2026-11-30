@@ -58,6 +58,11 @@ def parser():
     run = sub.add_parser("run", help="Run an evaluation/capture request on a prepared checkpoint")
     run.add_argument("request")
     run.add_argument("--detach", action="store_true")
+    score = sub.add_parser("score", help="Score one fixed continuation with per-token v2 metrics")
+    score.add_argument("sample", help="JSON Sample or {sample: Sample, max_context?: int}")
+    score.add_argument("--checkpoint", choices=CHECKPOINTS, default="sft_3_1500")
+    score.add_argument("--max-context", type=int, default=8192)
+    score.add_argument("--output", required=True)
     batch = sub.add_parser("batch", help="Run the same protocol over a checkpoint panel")
     batch.add_argument("request")
     batch.add_argument("--checkpoints", nargs="+", default=["spine"])
@@ -126,10 +131,11 @@ def parser():
     hsum.add_argument("job")
     replay = sub.add_parser(
         "harbor-replay",
-        help="Turn a Harbor job into teacher-forced capture RunSpecs (stages b1/b2/b3)",
+        help="Turn a Harbor job into teacher-forced capture RunSpecs (b1/b2/b3/drift)",
     )
     replay.add_argument("job")
-    replay.add_argument("--stage", choices=["b1", "b2", "b3"], required=True)
+    replay.add_argument("--stage", choices=["b1", "b2", "b3", "drift"], required=True)
+    replay.add_argument("--annotations", help="Semantic onset/control windows for --stage drift")
     replay.add_argument("--checkpoints", nargs="+", default=["sft_3_1500"])
     replay.add_argument("--run-prefix", required=True, help="e.g. impasse-a0; no slashes")
     replay.add_argument("--output", required=True, help="Directory for the RunSpec JSON files")
@@ -245,6 +251,14 @@ def main(argv=None):
     elif args.command == "run":
         spec = RunSpec.model_validate(json_file(args.request))
         emit(invoke(remote(spec.checkpoint).run, [spec.model_dump()], args.detach))
+    elif args.command == "score":
+        request = json_file(args.sample)
+        if "sample" not in request:
+            request = {"sample": request}
+        request.setdefault("max_context", args.max_context)
+        result = remote(args.checkpoint).score.remote(request)
+        atomic_json(Path(args.output), result)
+        emit({k: v for k, v in result.items() if k != "sample"})
     elif args.command == "batch":
         checkpoints = panel(args.checkpoints)
         if not 1 <= args.parallel <= len(checkpoints):
@@ -370,20 +384,38 @@ def main(argv=None):
     elif args.command == "harbor-replay":
         from .harbor_replay import build_specs, write_specs
 
-        specs = build_specs(
-            args.job,
-            stage=args.stage,
-            checkpoints=panel(args.checkpoints),
-            run_prefix=args.run_prefix,
-            window=args.window,
-            layers=args.layers,
-            sites=args.sites,
-            max_bytes=args.max_bytes,
-            max_seconds=args.max_seconds,
-            max_context=args.max_context,
-            per_trial=args.per_trial,
-            outcomes=args.outcomes,
-        )
+        if args.stage == "drift":
+            from .drift_replay import build_drift_specs
+
+            if not args.annotations:
+                raise ValueError("--stage drift requires --annotations")
+            specs = build_drift_specs(
+                args.job,
+                args.annotations,
+                checkpoints=panel(args.checkpoints),
+                run_prefix=args.run_prefix,
+                window=args.window,
+                layers=args.layers,
+                sites=args.sites,
+                max_bytes=args.max_bytes,
+                max_seconds=args.max_seconds,
+                max_context=args.max_context,
+            )
+        else:
+            specs = build_specs(
+                args.job,
+                stage=args.stage,
+                checkpoints=panel(args.checkpoints),
+                run_prefix=args.run_prefix,
+                window=args.window,
+                layers=args.layers,
+                sites=args.sites,
+                max_bytes=args.max_bytes,
+                max_seconds=args.max_seconds,
+                max_context=args.max_context,
+                per_trial=args.per_trial,
+                outcomes=args.outcomes,
+            )
         paths = write_specs(specs, args.output)
         submitted = []
         if args.submit:
