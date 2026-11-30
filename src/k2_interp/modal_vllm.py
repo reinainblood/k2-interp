@@ -174,6 +174,11 @@ def smoke(base_url: str, run_id: str):
             raise AssertionError("Anonymous access was not rejected")
         for path in ("/health", "/v1/models"):
             response = client.get(base_url + path, headers=headers)
+            while response.status_code in (301, 302, 303, 307, 308):
+                destination = urljoin(base_url, response.headers["location"])
+                if urlsplit(destination).netloc != urlsplit(base_url).netloc:
+                    raise RuntimeError("Refusing a cross-origin readiness redirect")
+                response = client.get(destination, headers=headers)
             response.raise_for_status()
         for prompt in prompts:
             payload = {
@@ -191,8 +196,8 @@ def smoke(base_url: str, run_id: str):
             response = client.post(base_url + "/v1/chat/completions", headers=headers, json=payload)
             redirects = 0
             while response.status_code in (301, 302, 303, 307, 308):
-                destination = response.headers["location"]
-                if not destination.startswith(base_url):
+                destination = urljoin(base_url, response.headers["location"])
+                if urlsplit(destination).netloc != urlsplit(base_url).netloc:
                     raise RuntimeError("Refusing a cross-origin result-poll redirect")
                 response = client.get(destination, headers=headers)
                 redirects += 1
