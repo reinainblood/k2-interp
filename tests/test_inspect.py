@@ -226,6 +226,46 @@ def test_payload_and_reasoning_round_trip(creds):
     assert "capture" in api(creds, capture_router=True).payload(history, GenerateConfig())
 
 
+def test_vllm_backend_payload_and_normalization(creds, monkeypatch):
+    model = api(creds, backend="vllm")
+    payload = model.payload([ChatMessageUser(content="solve")], GenerateConfig())
+    assert payload["return_token_ids"] is True
+    assert payload["logprobs"] is True
+    assert payload["top_logprobs"] == 0
+    assert "tools" not in payload
+    assert "max_context" not in payload
+    raw = {
+        "id": "chat-vllm-1",
+        "model": "sft_3_1500",
+        "prompt_token_ids": [11, 12],
+        "choices": [
+            {
+                "message": {"role": "assistant", "content": "answer", "reasoning": "thought"},
+                "token_ids": [13, 14],
+                "logprobs": {"content": [{"logprob": -0.1}, {"logprob": -0.2}]},
+                "finish_reason": "stop",
+            }
+        ],
+    }
+    monkeypatch.setattr(harbor, "post_json", lambda *args: raw)
+    normalized = model._post(payload)
+    model._check_identity(normalized)
+    assert normalized["k2_interp"]["input_ids"] == [11, 12]
+    assert normalized["k2_interp"]["output_ids"] == [13, 14]
+    assert normalized["choices"][0]["message"]["reasoning_content"] == "thought"
+    with pytest.raises(ValueError, match="Live router capture"):
+        api(creds, backend="vllm", capture_router=True).payload(
+            [ChatMessageUser(content="solve")], GenerateConfig()
+        )
+
+
+def test_bearer_proxy_credential(creds, monkeypatch):
+    monkeypatch.delenv("MODAL_PROXY_TOKEN_ID", raising=False)
+    monkeypatch.delenv("MODAL_PROXY_TOKEN_SECRET", raising=False)
+    monkeypatch.setenv("MODAL_FDR_PROXY_TOKEN", "bearer-test")
+    assert api(creds)._headers() == {"Authorization": "Bearer bearer-test"}
+
+
 def test_foreign_assistant_turns_get_reasoning_field():
     edited = ChatMessageAssistant(
         content=[ContentReasoning(reasoning="r"), ContentText(text="changed")],

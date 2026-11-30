@@ -36,14 +36,16 @@ The model name is the registry checkpoint tag. Model args (`-M`):
 | Arg | Default | Meaning |
 | --- | --- | --- |
 | `endpoint` | `$K2_INTERP_ENDPOINT` | gateway base URL (`--model-base-url` also works) |
+| `backend` | `reference` | `reference` or `vllm`; vLLM requests and normalizes exact prompt/completion token IDs |
 | `capture_router` | `false` | ask for summary routing fields live on every turn |
 | `max_context` | `524288` | sent as `max_context` on every request; overflow raises, never compacts |
 | `trace_dir` | `$K2_INTERP_TRACE_DIR` or `logs/k2trace` | root for frozen traces |
 | `request_timeout` | `3600` | seconds per HTTP request |
 
 Proxy credentials are read from `MODAL_PROXY_TOKEN_ID` / `MODAL_PROXY_TOKEN_SECRET`
-only (sent as `Modal-Key` / `Modal-Secret`, as in Harbor), so they never appear in
-`EvalSpec.model_args` inside the log.
+(sent as `Modal-Key` / `Modal-Secret`, as in Harbor), or from
+`MODAL_FDR_PROXY_TOKEN` (sent as a bearer token). They are read only from the
+environment, so they never appear in `EvalSpec.model_args` inside the log.
 
 Requests are built with the Harbor adapter's own `chat_payload`. Sampling follows
 IFM's recommendation unless the eval overrides it with Inspect's generate config:

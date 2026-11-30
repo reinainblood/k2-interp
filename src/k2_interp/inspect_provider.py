@@ -52,7 +52,7 @@ from . import harbor
 from .harbor import FrozenTrajectory, chat_payload
 from .registry import CHECKPOINTS
 
-PROVIDER_VERSION = "0.1.0"
+PROVIDER_VERSION = "0.1.1"
 PROVIDER_NAME = "k2interp"
 STORE_KEY = "k2_interp"
 MESSAGE_KEY = "k2_interp"  # ChatMessageAssistant.metadata key holding the raw server message
@@ -197,6 +197,7 @@ class K2InterpAPI(ModelAPI):
         api_key: str | None = None,
         config: GenerateConfig | None = None,
         endpoint: str | None = None,
+        backend: str = "reference",
         capture_router: bool = False,
         max_context: int = 524288,
         trace_dir: str | None = None,
@@ -218,6 +219,9 @@ class K2InterpAPI(ModelAPI):
             raise ValueError("k2interp: streaming is not supported by the k2-interp gateway")
         self.checkpoint = model_name
         self.revision = CHECKPOINTS[model_name]
+        if backend not in ("reference", "vllm"):
+            raise ValueError("k2interp: backend must be reference or vllm")
+        self.backend = backend
         self.endpoint = endpoint or base_url or os.environ.get("K2_INTERP_ENDPOINT")
         if not self.endpoint:
             raise ValueError("k2interp: set K2_INTERP_ENDPOINT or -M endpoint=https://...")
@@ -249,12 +253,15 @@ class K2InterpAPI(ModelAPI):
     # -- request building ---------------------------------------------------------------
 
     def _headers(self) -> dict:
+        bearer = os.environ.get("MODAL_FDR_PROXY_TOKEN")
+        if bearer:
+            return {"Authorization": "Bearer " + bearer}
         token_id = os.environ.get("MODAL_PROXY_TOKEN_ID")
         token_secret = os.environ.get("MODAL_PROXY_TOKEN_SECRET")
         if not (token_id and token_secret):
             raise ValueError(
-                "Modal proxy credentials missing: set MODAL_PROXY_TOKEN_ID and "
-                "MODAL_PROXY_TOKEN_SECRET"
+                "Modal proxy credentials missing: set MODAL_FDR_PROXY_TOKEN, or "
+                "MODAL_PROXY_TOKEN_ID and MODAL_PROXY_TOKEN_SECRET"
             )
         return {"Modal-Key": token_id, "Modal-Secret": token_secret}
 
@@ -278,13 +285,18 @@ class K2InterpAPI(ModelAPI):
             raise NotImplementedError("k2interp: num_choices > 1 is not supported")
         if config.stop_seqs:
             raise NotImplementedError("k2interp: stop sequences are not supported")
-        return chat_payload(
+        payload = chat_payload(
             to_gateway_messages(input),
             checkpoint=self.checkpoint,
             max_context=self.max_context,
             capture_router=self.capture_router,
+            backend=self.backend,
             **self.sampling(config),
         )
+        # This provider currently accepts only text-protocol solvers. Do not
+        # offer Harbor's exec tool and accidentally change their scaffold.
+        payload.pop("tools", None)
+        return payload
 
     def _check_identity(self, response: dict) -> None:
         served = response.get("model")
@@ -306,7 +318,10 @@ class K2InterpAPI(ModelAPI):
         url = self.endpoint.rstrip("/") + "/v1/chat/completions"
         try:
             # Resolved through the harbor module so tests patch one function for both.
-            return harbor.post_json(url, payload, self._headers(), self.request_timeout)
+            response = harbor.post_json(url, payload, self._headers(), self.request_timeout)
+            if self.backend == "vllm":
+                return harbor.normalize_vllm_response(response, self.checkpoint)
+            return response
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode(errors="replace")[:2000]
             raise GatewayError(exc.code, detail) from exc
@@ -331,6 +346,7 @@ class K2InterpAPI(ModelAPI):
                         "endpoint": self.endpoint,
                         "checkpoint": self.checkpoint,
                         "revision": self.revision,
+                        "backend": self.backend,
                         "sampling": self.sampling(config),
                         "max_context": self.max_context,
                         "capture_router": self.capture_router,
