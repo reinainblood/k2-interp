@@ -64,7 +64,13 @@ def prepare_a0(run_id: str = "a0-100m-v1", source_tokens: int = 110_000_000):
     from k2_interp.sft import encode_response_only, pack_documents
 
     output = Path("/data") / run_id
-    output.mkdir(parents=True, exist_ok=False)
+    output.mkdir(parents=True, exist_ok=True)
+    completed_manifest = output / "manifest.json"
+    if completed_manifest.exists():
+        manifest = json.loads(completed_manifest.read_text())
+        return {key: value for key, value in manifest.items() if key != "batches"}
+    if any(output.iterdir()):
+        raise ValueError("Incomplete A0 preparation must be resumed explicitly, not overwritten")
     tokenizer = AutoTokenizer.from_pretrained(
         MODEL_PATH, trust_remote_code=True, local_files_only=True
     )
@@ -79,6 +85,18 @@ def prepare_a0(run_id: str = "a0-100m-v1", source_tokens: int = 110_000_000):
     raw_tokens = 0
     rejected = 0
     for row_index, row in enumerate(stream):
+        if row_index and row_index % 10000 == 0:
+            print(
+                json.dumps(
+                    {
+                        "event": "a0_scan_progress",
+                        "row_index": row_index,
+                        "accepted_documents": len(documents),
+                        "accepted_tokens": raw_tokens,
+                    }
+                ),
+                flush=True,
+            )
         try:
             document = encode_response_only(tokenizer, row["text"])
         except ValueError:
