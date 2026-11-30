@@ -38,10 +38,11 @@ driver has already reproduced that throughput.
 
 The native MoE implementation calls `F.linear` with `self.gate.weight`
 directly. A normal PEFT wrapper on `gate` is therefore bypassed. `sft.py`
-installs the same native forward except that routing goes through
-`self.gate(...)`. The focused test proves exact zero-init equivalence and a
-nonzero adapter gradient. The full-weight smoke separately verifies 58 router
-layers before any router arm is scheduled.
+applies the active LoRA delta while preserving the native split that excludes
+router bias from sigmoid weights and uses it only for top-k selection. The
+focused test proves exact zero-init equivalence and a nonzero adapter gradient.
+The full-weight smoke separately verifies 58 router layers before any router
+arm is scheduled.
 
 ## Operations
 
