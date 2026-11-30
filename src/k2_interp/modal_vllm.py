@@ -7,6 +7,7 @@ import os
 import subprocess
 import time
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 from urllib.request import urlopen
 
 import modal
@@ -168,11 +169,23 @@ def smoke(base_url: str, run_id: str):
     ]
     bodies = []
     with httpx.Client(timeout=1800) as client:
+
+        def request(method, path, payload=None):
+            response = client.request(method, base_url + path, headers=headers, json=payload)
+            redirects = 0
+            while response.status_code in (301, 302, 303, 307, 308):
+                destination = urljoin(str(response.url), response.headers["location"])
+                if urlsplit(destination).netloc != urlsplit(base_url).netloc:
+                    raise RuntimeError("Refusing a cross-origin result-poll redirect")
+                response = client.get(destination, headers=headers)
+                redirects += 1
+            return response, redirects
+
         denied = client.get(base_url + "/health")
         if denied.status_code not in (401, 403):
             raise AssertionError("Anonymous access was not rejected")
         for path in ("/health", "/v1/models"):
-            response = client.get(base_url + path, headers=headers)
+            response, _ = request("GET", path)
             response.raise_for_status()
         for prompt in prompts:
             payload = {
@@ -187,14 +200,7 @@ def smoke(base_url: str, run_id: str):
                 "logprobs": True,
                 "top_logprobs": 0,
             }
-            response = client.post(base_url + "/v1/chat/completions", headers=headers, json=payload)
-            redirects = 0
-            while response.status_code in (301, 302, 303, 307, 308):
-                destination = response.headers["location"]
-                if not destination.startswith(base_url):
-                    raise RuntimeError("Refusing a cross-origin result-poll redirect")
-                response = client.get(destination, headers=headers)
-                redirects += 1
+            response, redirects = request("POST", "/v1/chat/completions", payload)
             response.raise_for_status()
             body = normalize_vllm_response(response.json(), CHECKPOINT)
             if not body["k2_interp"]["output_ids"]:
