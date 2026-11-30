@@ -87,6 +87,19 @@ def write_task(
     (task / "instruction.md").write_text(instruction)
     write_json(task / "tests" / "truth.json", truth)
     write_json(
+        task / "tests" / "task-config.json",
+        {
+            "metadata": {
+                "benchmark": family,
+                "split": "heldout" if family == "observation_geometry" else "train",
+                "case_id": case_id,
+                "mechanism": mechanism,
+                "test_policy": test_policy,
+                "seed": seed,
+            }
+        },
+    )
+    write_json(
         task / "task.json",
         {
             "schema": "k2-drift/generator-task/1",
