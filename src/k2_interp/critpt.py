@@ -79,12 +79,26 @@ def post_with_redirects(client: httpx.Client, base_url: str, payload: dict) -> d
     return normalize_vllm_response(response.json(), "sft_3_1500")
 
 
-def run_task(row: dict, seed: int, prompts: dict, base_url: str, token: str) -> dict:
+def post_modal(payload: dict) -> dict:
+    import modal
+
+    function = modal.Function.from_name(
+        "k2-interp-transport-sft-3-1500", "request", environment_name="FDR"
+    )
+    return function.remote(payload)
+
+
+def run_task(
+    row: dict, seed: int, prompts: dict, base_url: str, token: str, transport: str = "http"
+) -> dict:
     first, second = turn_payloads(row, seed, prompts)
     headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
     started = time.perf_counter()
+    post = post_modal if transport == "modal" else None
+    if post is None and transport != "http":
+        raise ValueError(f"Unknown transport {transport!r}")
     with httpx.Client(headers=headers, timeout=1800) as client:
-        turn1 = post_with_redirects(client, base_url, first)
+        turn1 = post(first) if post else post_with_redirects(client, base_url, first)
         first_message = turn1["choices"][0]["message"]
         turn1_text = re.sub(
             r"<think>.*?</think>|<thinking>.*?</thinking>",
@@ -107,7 +121,7 @@ def run_task(row: dict, seed: int, prompts: dict, base_url: str, token: str) -> 
         second_payload.pop("turn2_template")
         second_payload.pop("turn1_user")
         second_payload.pop("system")
-        turn2 = post_with_redirects(client, base_url, second_payload)
+        turn2 = post(second_payload) if post else post_with_redirects(client, base_url, second_payload)
     elapsed = time.perf_counter() - started
     turn2_message = turn2["choices"][0]["message"]
     submission = {
@@ -177,9 +191,10 @@ def main() -> None:
     )
     parser.add_argument("--seeds", nargs="+", type=int, default=[7, 17, 37, 71, 107])
     parser.add_argument("--concurrency", type=int, default=32)
+    parser.add_argument("--transport", choices=["http", "modal"], default="http")
     args = parser.parse_args()
     rows, prompts = load_inputs(args.dataset, args.prompts_dir)
-    token = proxy_token(args.env_file)
+    token = proxy_token(args.env_file) if args.transport == "http" else ""
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
     responses_path = output / "responses.jsonl"
@@ -221,7 +236,10 @@ def main() -> None:
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as pool:
         futures = {
-            pool.submit(run_task, row, seed, prompts, args.base_url, token): (row, seed)
+            pool.submit(run_task, row, seed, prompts, args.base_url, token, args.transport): (
+                row,
+                seed,
+            )
             for row, seed in work
         }
         for future in concurrent.futures.as_completed(futures):

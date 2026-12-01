@@ -154,3 +154,44 @@ def test_turn2_includes_empty_reasoning_content(monkeypatch):
         "reasoning_content": "",
     }
     assert result["submission"]["generated_code"] == "```python\nx=1\n```"
+
+
+def test_modal_transport_uses_fdr_authenticated_lane(monkeypatch):
+    calls = []
+
+    def response(content):
+        return {
+            "id": f"chatcmpl-{len(calls)}",
+            "model": "sft_3_1500",
+            "prompt_token_ids": [1, 2],
+            "choices": [
+                {
+                    "message": {"role": "assistant", "content": content},
+                    "token_ids": [3],
+                    "logprobs": {"content": [{"token": "3", "logprob": -0.1}]},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {"completion_tokens": 1},
+        }
+
+    def post(payload):
+        calls.append(payload)
+        return response("Final Answer: 1.23" if len(calls) == 1 else "```python\nx=1\n```")
+
+    monkeypatch.setattr("k2_interp.critpt.post_modal", post)
+    prompts = {
+        "turn1": {"system": "system", "user": "{problem}"},
+        "turn2": {"user": "{code_template}"},
+    }
+    result = run_task(
+        {"problem_id": "p1", "problem": "Prove it.", "code_template": "x=1"},
+        7,
+        prompts,
+        "https://example.modal.run",
+        "",
+        transport="modal",
+    )
+    assert result["status"] == "complete"
+    assert len(calls) == 2
+    assert result["submission"]["generated_code"] == "```python\nx=1\n```"
