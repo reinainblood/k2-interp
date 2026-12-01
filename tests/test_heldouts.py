@@ -1,5 +1,6 @@
 import hashlib
 import json
+import struct
 import sys
 from pathlib import Path
 
@@ -14,7 +15,10 @@ from heldout_common import (  # noqa: E402
     HeldoutIndexBuilder,
     bundle_hash,
     normalized_tokens,
+    pack_task_ids,
+    score_matches,
     sha256_bytes,
+    unpack_task_ids,
 )
 
 
@@ -156,3 +160,28 @@ def test_numeric_literal_normalization():
     assert normalized_tokens("epoch 2026-04-14 value=1.25e-7") == normalized_tokens(
         "epoch 2031-09-27 value=9.8e2"
     )
+
+
+def test_task_id_codec_roundtrip_and_legacy_formats():
+    ids = [0, 1, 7341, 65534]
+    assert unpack_task_ids(pack_task_ids(ids)) == ids
+    legacy_64 = b"".join(struct.pack(">QH", 0, task_id)[2:] for task_id in ids)
+    assert unpack_task_ids(legacy_64) == ids
+    legacy_16 = b"".join(struct.pack(">H", task_id) for task_id in ids)
+    assert unpack_task_ids(legacy_16) == ids
+    assert score_matches(100, 50, 25) == {
+        "matched_shingles": 25,
+        "candidate_containment": 0.25,
+        "reserved_containment": 0.5,
+        "jaccard": 0.2,
+    }
+
+
+def test_frozen_index_postings_have_no_duplicate_task_ids():
+    checker = FrozenLeakChecker(ROOT / "heldouts/v1/leak-index.sqlite3.gz")
+    try:
+        for (payload,) in checker.connection.execute("SELECT task_ids FROM norm_postings"):
+            ids = unpack_task_ids(payload)
+            assert len(ids) == len(set(ids))
+    finally:
+        checker.close()

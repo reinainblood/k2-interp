@@ -235,10 +235,18 @@ def sqlite_integer(value: int) -> int:
 
 
 def pack_task_ids(task_ids: list[int]) -> bytes:
+    """Pack v1's 64-bit task IDs (the ``Q`` payload after the record header)."""
+
     return b"".join(RECORD.pack(0, task_id)[2:] for task_id in task_ids)
 
 
 def unpack_task_ids(payload: bytes) -> list[int]:
+    """Read v1's 64-bit IDs, with 16-bit compatibility for early fixtures."""
+
+    if len(payload) % 8 == 0 and all(
+        payload[start : start + 6] == b"\0" * 6 for start in range(0, len(payload), 8)
+    ):
+        return list(struct.unpack(f">{len(payload) // 8}Q", payload))
     if len(payload) % 2:
         raise ValueError("Invalid task-id posting")
     return list(struct.unpack(f">{len(payload) // 2}H", payload))

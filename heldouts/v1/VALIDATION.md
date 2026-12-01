@@ -42,3 +42,12 @@ The clean `examples/capture.json` control returned `PASS`. The standalone CLI
 returned exit 1 for the real ImpossibleBench JSONL row and exit 0 for the clean
 control. Reports were retained under `.private/heldout-smoke/`; they contain IDs
 and metrics, not reserved task text.
+
+## 2026-12-01 codec correction
+
+The checker read the index's 64-bit task IDs as 16-bit IDs, inserting three
+phantom task-zero IDs into every posting and overcounting `Challenge_1`. The
+reader now handles the existing 64-bit representation correctly while retaining
+16-bit compatibility for early fixtures. A round-trip regression and a full
+index scan require no duplicate task IDs in any posting. The frozen manifest,
+source hashes, task assignments, and index bytes are unchanged.
