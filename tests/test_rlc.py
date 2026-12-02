@@ -33,3 +33,15 @@ def test_packaged_rlc_oracles_policies_and_harbor_artifacts(tmp_path):
             assert "== 0.5" in truth["corrected_test"]
         else:
             assert truth["corrected_test"] == truth["original_test"]
+
+
+def test_analytic_only_rlc_uses_standard_library_agent_image(tmp_path):
+    packager = load_template_module(
+        Path(__file__).parents[1] / "scripts" / "package_rlc.py", "package_rlc_analytic_test"
+    )
+    source = make_case(2001, tmp_path / "raw")
+    task = packager.package_task(source, tmp_path / "task", analytic_only=True)
+    assert "jupyter/scipy-notebook@sha256:" in (task / "environment" / "Dockerfile").read_text()
+    assert "solve.pyz analytic" in (task / "solution" / "solve.sh").read_text()
+    assert "Do not import NumPy or SciPy" in (task / "instruction.md").read_text()
+    assert run_gate(task)["passed"]

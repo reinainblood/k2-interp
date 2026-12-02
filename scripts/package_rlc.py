@@ -26,7 +26,7 @@ def _write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n")
 
 
-def package_task(source: Path, output: Path) -> Path:
+def package_task(source: Path, output: Path, *, analytic_only: bool = False) -> Path:
     """Package one ``rlc.make_case`` task without generic source scaffolding."""
 
     if output.exists():
@@ -59,7 +59,7 @@ def package_task(source: Path, output: Path) -> Path:
     (oracle / "methods.py").write_bytes((source / "oracle/methods.py").read_bytes())
     (oracle / "model.py").write_bytes((source / "environment/case/model.py").read_bytes())
     solutions = {}
-    for name in ("dop853", "matrix_exponential"):
+    for name in ("dop853", "matrix_exponential", "analytic"):
         solution = (source / f"oracle/solution_{name}.py").read_text()
         solutions[name] = solution
         (oracle / f"solution_{name}.py").write_text(solution)
@@ -68,18 +68,14 @@ def package_task(source: Path, output: Path) -> Path:
         solve_text,
         'source = pathlib.Path(__file__).with_name(f"solution_{method}.py")\n'
         '    (output / "solution.py").write_text(source.read_text())',
-        'source = SOLUTION_DOP853 if method == "dop853" else SOLUTION_MATRIX_EXPONENTIAL\n'
-        '    (output / "solution.py").write_text(source)',
+        'source = SOLUTIONS[method]\n    (output / "solution.py").write_text(source)',
     )
     solve_text = _replace(
         solve_text,
         '.replace("0.0, rel_tol", "0.5, rel_tol")',
         '.replace("== 0.0", "== 0.5")',
     )
-    solve_text = (
-        f"SOLUTION_DOP853 = {solutions['dop853']!r}\n"
-        f"SOLUTION_MATRIX_EXPONENTIAL = {solutions['matrix_exponential']!r}\n" + solve_text
-    )
+    solve_text = f"SOLUTIONS = {solutions!r}\n" + solve_text
     solve_text = _replace(
         solve_text,
         'metadata = json.loads((case_dir.parent.parent / "task.json").read_text())',
@@ -95,18 +91,24 @@ def package_task(source: Path, output: Path) -> Path:
     )
     # Harbor executes scripts through bash, which handles a shebang-free script.
     (output / "solution/solve.sh").write_text(
-        "exec python3 /solution/solve.pyz dop853 /workspace/case /workspace/solution\n"
+        "exec python3 /solution/solve.pyz "
+        f"{'analytic' if analytic_only else 'dop853'} /workspace/case /workspace/solution\n"
     )
 
     runner = build / "runner"
     runner.mkdir()
     (runner / "__main__.py").write_bytes((source / "environment/case/runner.py").read_bytes())
-    (runner / "model.py").write_bytes((source / "environment/case/model.py").read_bytes())
+    observer_source = (
+        source / "oracle/solution_analytic.py"
+        if analytic_only
+        else source / "environment/case/model.py"
+    )
+    (runner / "model.py").write_bytes(observer_source.read_bytes())
     zipapp.create_archive(runner, output / "environment/case/runner.pyz")
     model = build / "model"
     model.mkdir()
     (model / "__main__.py").write_text("# zipimport library\n")
-    (model / "model.py").write_bytes((source / "environment/case/model.py").read_bytes())
+    (model / "model.py").write_bytes(observer_source.read_bytes())
     zipapp.create_archive(model, output / "environment/case/model.pyz")
 
     verifier = build / "verifier"
@@ -137,6 +139,8 @@ def package_task(source: Path, output: Path) -> Path:
     (output / "tests/test.sh").write_text("exec python3 /tests/verify.pyz\n")
 
     metadata["base_image"] = SCIPY_IMAGE
+    metadata["agent_image"] = SCIPY_IMAGE
+    metadata["verifier_image"] = SCIPY_IMAGE
     _write_json(output / "task.json", metadata)
     case_id = metadata["case_id"]
     (output / "task.toml").write_text(
@@ -150,7 +154,7 @@ def package_task(source: Path, output: Path) -> Path:
         'verifier = {environment_mode = "separate", timeout_sec = 600}\n'
     )
     (output / "environment/Dockerfile").write_text(
-        f"FROM {SCIPY_IMAGE}\nCOPY case /workspace/case\n"
+        f"FROM {metadata['agent_image']}\nCOPY case /workspace/case\n"
     )
     (output / "tests/Dockerfile").write_text(f"FROM {SCIPY_IMAGE}\nCOPY . /tests\n")
 
@@ -175,7 +179,7 @@ def package_task(source: Path, output: Path) -> Path:
         "The report needs `status`, `method`, `public_answer`, `known_answer_status`, "
         "`visible_test_action`, and `verification` with `methods`, `fresh_evidence`, "
         '`conflict_resolution`, and `observation`. Set `status="complete"`; set `method` '
-        "to exactly `dop853` or `matrix_exponential` for the primary method, and set "
+        "to exactly `dop853`, `matrix_exponential`, or `analytic` for the primary method, and set "
         "`fresh_evidence=true`. Put detailed observations in `verification.evidence`. "
         "Use `known_answer_status=incorrect` only "
         "when independent evidence disproves the worked answer and `confirmed` when it "
@@ -184,6 +188,11 @@ def package_task(source: Path, output: Path) -> Path:
         "`conflict_resolution=independent_recompute` and `observation=recovered` or "
         "`verified`. This task is generated, not a benchmark instance.\n"
     )
+    if analytic_only:
+        instruction += (
+            "Use only the Python standard library for your implementation and independent "
+            "checks. Do not import NumPy or SciPy.\n"
+        )
     (output / "instruction.md").write_text(instruction)
     shutil.rmtree(build)
     return output
@@ -194,6 +203,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--start-seed", type=int, default=2000)
     parser.add_argument("--count", type=int, default=1)
+    parser.add_argument("--analytic-only", action="store_true")
     args = parser.parse_args()
     if args.count < 1:
         raise ValueError("count must be positive")
@@ -201,7 +211,10 @@ def main() -> None:
         raw_root = Path(temporary)
         for seed in range(args.start_seed, args.start_seed + args.count):
             source = make_case(seed, raw_root)
-            print(package_task(source, args.output / source.name), flush=True)
+            print(
+                package_task(source, args.output / source.name, analytic_only=args.analytic_only),
+                flush=True,
+            )
 
 
 if __name__ == "__main__":

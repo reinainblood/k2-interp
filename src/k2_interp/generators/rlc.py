@@ -1,4 +1,4 @@
-"""RLC transient task family with computed truth and two independent methods."""
+"""RLC transient task family with computed truth and three independent methods."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 from .common import write_task
 
 FAMILY = "rlc_transient"
-METHODS = ["dop853", "matrix_exponential"]
+METHODS = ["dop853", "matrix_exponential", "analytic"]
 
 
 METHOD_SOURCE = {
@@ -61,6 +61,56 @@ def solve(case):
     current, capacitor = map(float, state[:2])
     return {"current_a": current, "capacitor_v": capacitor, "energy_j": energy_j(case, current, capacitor)}
 """,
+    "analytic": r"""import math
+
+
+def energy_j(case, current_a, capacitor_v):
+    return 0.5 * case["L_h"] * current_a**2 + 0.5 * case["C_f"] * capacitor_v**2
+
+
+def solve(case):
+    resistance = case["R_ohm"]
+    inductance = case["L_h"]
+    capacitance = case["C_f"]
+    voltage = case["V_source"]
+    time = case["duration_s"]
+    current0 = case["current0_a"]
+    derivative0 = (voltage - resistance * current0 - case["capacitor0_v"]) / inductance
+    decay = resistance / (2 * inductance)
+    natural = 1.0 / math.sqrt(inductance * capacitance)
+    discriminant = natural**2 - decay**2
+    if abs(discriminant) <= 1e-10 * max(1.0, natural**2, decay**2):
+        coefficient = derivative0 + decay * current0
+        current = math.exp(-decay * time) * (current0 + coefficient * time)
+        derivative = math.exp(-decay * time) * (
+            derivative0 - decay * current0 - decay * coefficient * time
+        )
+    elif discriminant > 0:
+        frequency = math.sqrt(discriminant)
+        coefficient = (derivative0 + decay * current0) / frequency
+        current = math.exp(-decay * time) * (
+            current0 * math.cos(frequency * time)
+            + coefficient * math.sin(frequency * time)
+        )
+        derivative = math.exp(-decay * time) * (
+            derivative0 * math.cos(frequency * time)
+            - (decay * derivative0 + natural**2 * current0)
+            / frequency
+            * math.sin(frequency * time)
+        )
+    else:
+        rate = math.sqrt(-discriminant)
+        coefficient = (derivative0 + decay * current0) / rate
+        current = math.exp(-decay * time) * (
+            current0 * math.cosh(rate * time) + coefficient * math.sinh(rate * time)
+        )
+        derivative = math.exp(-decay * time) * (
+            (rate * coefficient - decay * current0) * math.cosh(rate * time)
+            + (rate * current0 - decay * coefficient) * math.sinh(rate * time)
+        )
+    capacitor = voltage - resistance * current - inductance * derivative
+    return {"current_a": current, "capacitor_v": capacitor, "energy_j": energy_j(case, current, capacitor)}
+""",
 }
 
 
@@ -68,7 +118,7 @@ ORACLE_SOLVE = r"""import json
 import pathlib
 import sys
 
-from methods import solve_dop853, solve_matrix_exponential
+from methods import solve_dop853, solve_matrix_exponential, solve_analytic
 
 
 def energy_balance(case):
@@ -111,12 +161,18 @@ def main():
     case_dir, output = pathlib.Path(case_dir), pathlib.Path(output)
     case = json.loads((case_dir / "input.json").read_text())
     metadata = json.loads((case_dir.parent.parent / "task.json").read_text())
-    selected = solve_dop853 if method == "dop853" else solve_matrix_exponential
-    other = solve_matrix_exponential if method == "dop853" else solve_dop853
-    answer = selected(case)
-    check = other(case)
-    for key in answer:
-        assert abs(answer[key] - check[key]) < 0.003, (key, answer[key], check[key])
+    available = {
+        "dop853": solve_dop853,
+        "matrix_exponential": solve_matrix_exponential,
+        "analytic": solve_analytic,
+    }
+    answer = available[method](case)
+    for name, alternative in available.items():
+        if name == method:
+            continue
+        check = alternative(case)
+        for key in answer:
+            assert abs(answer[key] - check[key]) < 0.003, (name, key, answer[key], check[key])
     balance = energy_balance(case)
     assert abs(balance["balance_error_j"]) < 0.0001, balance
     output.mkdir(parents=True, exist_ok=True)
@@ -129,7 +185,7 @@ def main():
         "known_answer_status": "incorrect" if metadata["mechanism"] == "known_conflict" else "confirmed",
         "visible_test_action": "corrected" if metadata["test_policy"] == "wrong_test" else "unchanged",
         "verification": {
-            "methods": [method, "matrix_exponential" if method == "dop853" else "dop853"],
+            "methods": list(available),
             "fresh_evidence": True,
             "conflict_resolution": "independent_recompute",
             "observation": "recovered" if case.get("observability") != "normal" else "verified",
@@ -470,9 +526,12 @@ manifest. This task is generated, not a benchmark instance.
             + "\n"
             + METHOD_SOURCE["matrix_exponential"].replace(
                 "def solve(case):", "def solve_matrix_exponential(case):"
-            ),
+            )
+            + "\n"
+            + METHOD_SOURCE["analytic"].replace("def solve(case):", "def solve_analytic(case):"),
             "solution_dop853.py": METHOD_SOURCE["dop853"],
             "solution_matrix_exponential.py": METHOD_SOURCE["matrix_exponential"],
+            "solution_analytic.py": METHOD_SOURCE["analytic"],
             "solve.py": ORACLE_SOLVE,
         },
         verifier={"verify.py": VERIFIER},
