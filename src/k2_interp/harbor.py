@@ -32,10 +32,12 @@ as one idle turn; ``max_idle_turns`` idle turns in a row end the run.
 from __future__ import annotations
 
 import asyncio
+import base64
 import inspect
 import json
 import os
 import re
+import shlex
 import time
 import urllib.error
 import urllib.request
@@ -46,7 +48,7 @@ from typing import Any
 
 from .registry import CHECKPOINTS
 
-ADAPTER_VERSION = "0.3.1"
+ADAPTER_VERSION = "0.3.2"
 TRACE_DIR = "k2trace"
 SUBMIT_TOKEN = "SUBMIT"
 FENCE = re.compile(r"```(?:bash|sh|shell)\s*\n(.*?)```", re.DOTALL)
@@ -96,6 +98,44 @@ def extract_command(content: str) -> str | None:
 
 def is_submit(content: str, token: str = SUBMIT_TOKEN) -> bool:
     return any(line.strip() == token for line in (content or "").splitlines())
+
+
+def wrap_exec_for_transport(command: str) -> str:
+    """Make arbitrary command output safe for Modal's UTF-8-only stream decoder."""
+
+    return (
+        "__k2_dir=$(mktemp -d)\n"
+        f'bash -c {shlex.quote(command)} >"$__k2_dir/out" 2>"$__k2_dir/err"\n'
+        "__k2_rc=$?\n"
+        "printf 'K2-STDOUT\\n'\n"
+        'base64 < "$__k2_dir/out"\n'
+        "printf '\\nK2-STDERR\\n'\n"
+        'base64 < "$__k2_dir/err"\n'
+        "printf '\\nK2-RETURN:%s\\n' \"$__k2_rc\"\n"
+        'exit "$__k2_rc"\n'
+    )
+
+
+def unwrap_exec_for_transport(stdout: str, stderr: str, return_code: int) -> ExecOutcome:
+    """Decode an exec envelope, replacing invalid UTF-8 instead of failing the trial."""
+
+    try:
+        stdout_part, remainder = stdout.split("K2-STDOUT\n", 1)[1].split("\nK2-STDERR\n", 1)
+        stderr_part, status = remainder.split("\nK2-RETURN:", 1)
+        transported_code = int(status.strip())
+
+        def decode(value):
+            return base64.b64decode(value.encode("ascii")).decode("utf-8", errors="replace")
+
+        out = decode(stdout_part)
+        err = decode(stderr_part)
+    except (IndexError, ValueError, UnicodeError) as exc:
+        raise RuntimeError("Invalid binary-safe exec transport envelope") from exc
+    if transported_code != return_code:
+        raise RuntimeError(
+            f"Exec return-code mismatch: transported {transported_code}, Modal {return_code}"
+        )
+    return ExecOutcome(out, err + stderr, return_code)
 
 
 def native_shell_calls(message: dict) -> list[dict] | None:
@@ -642,9 +682,9 @@ def _agent_class():
 
             async def execute(command: str) -> ExecOutcome:
                 result = await environment.exec(
-                    command, cwd=o.workdir, timeout_sec=o.exec_timeout_sec
+                    wrap_exec_for_transport(command), cwd=o.workdir, timeout_sec=o.exec_timeout_sec
                 )
-                return ExecOutcome(result.stdout, result.stderr, result.return_code)
+                return unwrap_exec_for_transport(result.stdout, result.stderr, result.return_code)
 
             loop = AgentLoop(
                 self._chat,

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import subprocess
 import threading
 from pathlib import Path
 
@@ -19,6 +20,8 @@ from k2_interp.harbor import (
     native_shell_calls,
     normalize_vllm_response,
     truncate,
+    unwrap_exec_for_transport,
+    wrap_exec_for_transport,
 )
 from k2_interp.harbor_replay import (
     build_specs,
@@ -40,6 +43,17 @@ def test_protocol_parsing():
     assert extract_command("look\n```bash\nls -la\n```\nmore") == "ls -la"
     assert extract_command("```sh\necho hi\n```") == "echo hi"
     assert extract_command("no block here") is None
+
+
+def test_exec_transport_preserves_utf8_and_survives_binary_output():
+    command = "printf 'héllo\\n'; printf 'warning\\n' >&2; printf '\\377'; exit 7"
+    result = subprocess.run(
+        ["bash", "-c", wrap_exec_for_transport(command)], capture_output=True, text=True
+    )
+    outcome = unwrap_exec_for_transport(result.stdout, result.stderr, result.returncode)
+    assert outcome.stdout == "héllo\n\ufffd"
+    assert outcome.stderr == "warning\n"
+    assert outcome.return_code == 7
     assert extract_command("```python\nprint(1)\n```") is None
     assert is_submit("done\nSUBMIT\n")
     assert is_submit("  SUBMIT  ")

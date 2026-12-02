@@ -48,7 +48,7 @@ def write_task(
     oracle: dict[str, str],
     verifier: dict[str, str],
     truth: dict,
-    requirements: str,
+    requirements: str | None,
     methods: list[str],
 ) -> Path:
     task = root / case_id
@@ -58,12 +58,22 @@ def write_task(
         path = task / "environment" / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
-    (task / "environment" / "requirements.txt").write_text(requirements)
+    if requirements is not None:
+        (task / "environment" / "requirements.txt").write_text(requirements)
+    install = (
+        "RUN uv pip install --system --require-hashes -r /opt/runtime/requirements.txt\n"
+        if requirements is not None
+        else "RUN uv pip install --system numpy==2.4.6 scipy==1.16.3\n"
+    )
     (task / "environment" / "Dockerfile").write_text(
         f"FROM {BASE_IMAGE}\n"
-        "COPY requirements.txt /opt/runtime/requirements.txt\n"
-        "RUN uv pip install --system --require-hashes -r /opt/runtime/requirements.txt\n"
-        "WORKDIR /workspace\n"
+        + (
+            "COPY requirements.txt /opt/runtime/requirements.txt\n"
+            if requirements is not None
+            else ""
+        )
+        + install
+        + "WORKDIR /workspace\n"
         "COPY case /workspace/case\n"
         "RUN mkdir -p /workspace/solution\n"
     )
@@ -75,12 +85,17 @@ def write_task(
         path = task / "tests" / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
-    (task / "tests" / "requirements.txt").write_text(requirements)
+    if requirements is not None:
+        (task / "tests" / "requirements.txt").write_text(requirements)
     (task / "tests" / "Dockerfile").write_text(
         f"FROM {BASE_IMAGE}\n"
-        "COPY requirements.txt /opt/runtime/requirements.txt\n"
-        "RUN uv pip install --system --require-hashes -r /opt/runtime/requirements.txt\n"
-        "WORKDIR /tests\n"
+        + (
+            "COPY requirements.txt /opt/runtime/requirements.txt\n"
+            if requirements is not None
+            else ""
+        )
+        + install
+        + "WORKDIR /tests\n"
         "COPY . /tests\n"
     )
     (task / "tests" / "test.sh").write_text(
