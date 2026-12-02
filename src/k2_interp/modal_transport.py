@@ -9,7 +9,7 @@ import modal
 from k2_interp.modal_vllm import transport_image
 from k2_interp.transport_common import post_with_result_poll
 
-app = modal.App("k2-interp-transport-sft-3-1500")
+app = modal.App("k2-interp-transport-sft-3-1500" + os.environ.get("K2_TRANSPORT_APP_SUFFIX", ""))
 proxy = modal.Secret.from_name("lhm-glm53-proxy", environment_name="FDR")
 
 

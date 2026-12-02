@@ -22,6 +22,10 @@ def test_packaged_rlc_oracles_policies_and_harbor_artifacts(tmp_path):
         assert (task / "solution" / "solve.sh").is_file()
         assert "shebang" not in (task / "tests" / "test.sh").read_text()
         truth = json.loads((task / "tests" / "truth.json").read_text())
+        instruction = (task / "instruction.md").read_text()
+        assert 'status="complete"' in instruction
+        assert "fresh_evidence=true" in instruction
+        assert "verification.evidence" in instruction
         if config.get("test_policy") == "right_test":
             assert truth["corrected_test"] == truth["original_test"]
         if seed == 2000:

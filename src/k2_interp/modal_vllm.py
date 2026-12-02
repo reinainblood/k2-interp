@@ -22,7 +22,9 @@ if CHECKPOINT not in CHECKPOINTS:
     raise ValueError("K2_CHECKPOINT is not in the immutable checkpoint registry")
 REVISION = CHECKPOINTS[CHECKPOINT]
 MODEL_PATH = Path("/weights") / REVISION
-APP_NAME = "k2-interp-vllm-" + CHECKPOINT.replace("_", "-")
+APP_NAME = (
+    "k2-interp-vllm-" + CHECKPOINT.replace("_", "-") + os.environ.get("K2_VLLM_APP_SUFFIX", "")
+)
 # Resolved from vllm/vllm-openai:latest (linux/amd64) on 2026-11-30. The
 # official K2 recipe specifies latest; pin the actual artifact for reproducibility.
 VLLM_IMAGE = (
@@ -66,7 +68,7 @@ transport_image = (
     gpu="H200:8",
     cpu=16,
     memory=262144,
-    min_containers=0,
+    min_containers=int(os.environ.get("K2_VLLM_MIN_CONTAINERS", "0")),
     max_containers=int(os.environ.get("K2_VLLM_MAX_CONTAINERS", "4")),
     scaledown_window=int(os.environ.get("K2_VLLM_IDLE_SECONDS", "300")),
     timeout=86400,
