@@ -15,6 +15,7 @@ from k2_interp.harbor import (
     chat_payload,
     extract_command,
     is_submit,
+    normalize_vllm_response,
     truncate,
 )
 from k2_interp.harbor_replay import (
@@ -72,6 +73,61 @@ def test_chat_payload_capture_fields():
     request = ChatRequest.model_validate(captured)
     assert request.capture is not None
     assert request.capture.router_fields == list(ROUTER_SUMMARY_FIELDS)
+
+
+def test_vllm_payload_and_response_preserve_actual_token_identity():
+    payload = chat_payload(
+        [{"role": "user", "content": "hi"}],
+        checkpoint="sft_3_1500",
+        max_tokens=8,
+        temperature=1,
+        top_p=0.95,
+        seed=7,
+        max_context=64,
+        reasoning_effort="high",
+        capture_router=False,
+        backend="vllm",
+    )
+    assert payload["return_token_ids"] is True
+    assert payload["logprobs"] is True
+    assert "max_context" not in payload
+    response = {
+        "id": "chatcmpl-vllm-1",
+        "model": "sft_3_1500",
+        "prompt_token_ids": [11, 12, 13],
+        "choices": [
+            {
+                "message": {"role": "assistant", "content": "answer", "reasoning": "thinking"},
+                "finish_reason": "stop",
+                "token_ids": [21, 22],
+                "logprobs": {
+                    "content": [
+                        {"token": "21", "logprob": -0.25},
+                        {"token": "22", "logprob": -0.5},
+                    ]
+                },
+            }
+        ],
+    }
+    normalized = normalize_vllm_response(response, "sft_3_1500")
+    assert normalized["k2_interp"]["input_ids"] == [11, 12, 13]
+    assert normalized["k2_interp"]["output_ids"] == [21, 22]
+    assert normalized["k2_interp"]["output_logprobs"] == [-0.25, -0.5]
+    assert normalized["choices"][0]["message"]["reasoning_content"] == "thinking"
+
+    missing = {"model": "sft_3_1500", "choices": [{"message": {}}]}
+    with pytest.raises(ValueError, match="token IDs"):
+        normalize_vllm_response(missing, "sft_3_1500")
+    with pytest.raises(ValueError, match="one sampled-token logprob"):
+        normalize_vllm_response(
+            {
+                "id": "bad",
+                "model": "sft_3_1500",
+                "prompt_token_ids": [11],
+                "choices": [{"token_ids": [21], "logprobs": {"content": []}}],
+            },
+            "sft_3_1500",
+        )
 
 
 def test_capture_spec_router_fields_validation():
