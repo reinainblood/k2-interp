@@ -179,6 +179,56 @@ def frozen_sft_document(record: dict, *, max_tokens: int = 32768) -> dict[str, A
     }
 
 
+def teacher_sft_document(tokenizer, record: dict, *, max_tokens: int = 32768) -> dict[str, Any]:
+    """Render a public-evidence teacher solution with loss on its assistant completion only."""
+
+    messages = record.get("messages") or []
+    if len(messages) < 3 or messages[-1].get("role") != "assistant":
+        raise ValueError("Teacher record must end with one assistant solution")
+    if any(message.get("role") == "assistant" for message in messages[:-1]):
+        raise ValueError("Teacher record must contain exactly one assistant turn")
+    prompt = tokenizer.apply_chat_template(
+        messages[:-1],
+        tokenize=True,
+        add_generation_prompt=True,
+        return_dict=False,
+        reasoning_effort="high",
+    )
+    full = tokenizer.apply_chat_template(
+        messages,
+        tokenize=True,
+        add_generation_prompt=False,
+        return_dict=False,
+        reasoning_effort="high",
+    )
+    if full[: len(prompt)] != prompt or len(full) <= len(prompt):
+        raise ValueError("Teacher completion is not token-aligned with its prompt")
+    mask = [0] * len(prompt) + [1] * (len(full) - len(prompt))
+    frozen = {
+        "schema": "k2-drift/sft-record/1",
+        "trial_name": record.get("trial_name") or f"{record['task']}__teacher",
+        "task": record["task"],
+        "method": record["method"],
+        "source_type": "teacher_full_solution",
+        "input_ids": full,
+        "loss_mask": mask,
+        "labels": [token if keep else -100 for token, keep in zip(full, mask, strict=True)],
+        "provenance": record["provenance"],
+    }
+    payload = json.dumps(
+        {
+            "input_ids": full,
+            "loss_mask": mask,
+            "method": frozen["method"],
+            "cut_turn": None,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    frozen["token_sha256"] = hashlib.sha256(payload).hexdigest()
+    return frozen_sft_document(frozen, max_tokens=max_tokens)
+
+
 def pack_documents(documents: list[dict], *, max_tokens: int = 32768) -> list[dict]:
     """Length-sort and pack whole documents without cross-document attention."""
     batches = []

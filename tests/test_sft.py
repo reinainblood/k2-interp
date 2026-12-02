@@ -13,6 +13,7 @@ from k2_interp.sft import (
     pack_documents,
     router_forward,
     split_prompt_response,
+    teacher_sft_document,
     use_differentiable_routers,
 )
 
@@ -61,6 +62,24 @@ def test_frozen_sft_document_preserves_exact_ids_and_masks():
     wrong_hash["method"] = "matrix_exponential"
     with pytest.raises(ValueError, match="hash mismatch"):
         frozen_sft_document(wrong_hash)
+
+
+def test_teacher_sft_document_uses_only_completion_loss(tokenizer):
+    record = valid_frozen_record()
+    semantic = {
+        "task": "rlc_transient-test",
+        "method": "analytic",
+        "messages": [
+            {"role": "system", "content": "Solve exactly."},
+            {"role": "user", "content": "Circuit input"},
+            {"role": "assistant", "content": "Closed form", "reasoning_content": ""},
+        ],
+        "provenance": record["provenance"],
+    }
+    document = teacher_sft_document(tokenizer, semantic)
+    prompt = tokenizer.apply_chat_template(semantic["messages"][:-1])
+    assert document["labels"][: len(prompt)] == [-100] * len(prompt)
+    assert document["labels"][len(prompt) :] == document["input_ids"][len(prompt) :]
 
 
 def test_response_only_mask_and_packing(tokenizer):

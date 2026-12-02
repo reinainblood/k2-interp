@@ -177,7 +177,10 @@ def prepare_a0(run_id: str = "a0-100m-v1", source_tokens: int = 110_000_000):
     cpu=16,
     memory=65536,
     timeout=21600,
-    volumes={"/data": data_volume},
+    volumes={
+        "/data": data_volume,
+        "/weights": weights.with_mount_options(read_only=True),
+    },
 )
 def prepare_generated(
     run_id: str,
@@ -188,8 +191,9 @@ def prepare_generated(
     """Pack screened generated trajectories using their exact frozen token IDs."""
 
     import numpy as np
+    from transformers import AutoTokenizer
 
-    from k2_interp.sft import frozen_sft_document, pack_documents
+    from k2_interp.sft import frozen_sft_document, pack_documents, teacher_sft_document
 
     source = Path("/data") / source_path
     output = Path("/data") / run_id
@@ -204,12 +208,21 @@ def prepare_generated(
     output.mkdir(parents=True, exist_ok=True)
     documents = []
     excluded = []
+    tokenizer = None
     with source.open() as handle:
         for row_index, line in enumerate(handle):
             if not line.strip():
                 continue
+            row = json.loads(line)
             try:
-                document = frozen_sft_document(json.loads(line), max_tokens=max_document_tokens)
+                if "messages" in row:
+                    if tokenizer is None:
+                        tokenizer = AutoTokenizer.from_pretrained(
+                            MODEL_PATH, trust_remote_code=True, local_files_only=True
+                        )
+                    document = teacher_sft_document(tokenizer, row, max_tokens=max_document_tokens)
+                else:
+                    document = frozen_sft_document(row, max_tokens=max_document_tokens)
             except (ValueError, TypeError, json.JSONDecodeError) as exc:
                 excluded.append({"row_index": row_index, "reason": str(exc)})
             else:
@@ -255,7 +268,7 @@ def prepare_generated(
         "source": {
             "path": source_path,
             "sha256": file_hash(source),
-            "selection": "exact frozen generated token IDs; model-produced tokens only",
+            "selection": "exact frozen or chat-template-generated token IDs; model-produced tokens only",
             "source_documents": len(documents),
             "source_tokens": sum(len(x["input_ids"]) for x in documents),
             "rejected_records": excluded,
