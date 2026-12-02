@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -115,6 +116,66 @@ def encode_response_only(tokenizer, text: str, *, max_tokens: int = 8192) -> dic
         "input_ids": full_ids,
         "labels": labels,
         "text_sha256": hashlib.sha256(text.encode()).hexdigest(),
+    }
+
+
+def frozen_sft_document(record: dict, *, max_tokens: int = 32768) -> dict[str, Any]:
+    """Validate an exact frozen generated trajectory without retokenizing or truncation."""
+
+    if record.get("schema") != "k2-drift/sft-record/1":
+        raise ValueError("Not a generated frozen SFT record")
+    provenance = record.get("provenance") or {}
+    for screen in (
+        "capture_screen",
+        "answer_hunting_screen",
+        "hidden_verifier",
+        "heldout_leak_gate",
+    ):
+        if provenance.get(screen) != "passed":
+            raise ValueError(f"Missing passed provenance screen: {screen}")
+    report_hash = provenance.get("heldout_leak_report_sha256", "")
+    if len(report_hash) != 64:
+        raise ValueError("Missing held-out leak report hash")
+    try:
+        int(report_hash, 16)
+    except ValueError as exc:
+        raise ValueError("Invalid held-out leak report hash") from exc
+
+    ids = record.get("input_ids") or []
+    mask = record.get("loss_mask") or []
+    if not ids or len(ids) != len(mask) or len(ids) != len(record.get("labels") or []):
+        raise ValueError("Frozen token, mask, and label lengths differ")
+    if len(ids) > max_tokens:
+        raise ValueError(
+            f"Frozen record has {len(ids)} tokens, above training limit {max_tokens}; "
+            "refusing to compact or truncate"
+        )
+    if any(type(token) is not int or token < 0 for token in ids):
+        raise ValueError("Frozen token IDs must be nonnegative integers")
+    if any(bit not in (0, 1) for bit in mask) or not any(mask):
+        raise ValueError("Loss mask must be binary and select model-produced tokens")
+    labels = [token if keep else -100 for token, keep in zip(ids, mask, strict=True)]
+    if labels != record["labels"]:
+        raise ValueError("Labels do not implement the model-produced loss mask")
+    payload = json.dumps(
+        {
+            "input_ids": ids,
+            "loss_mask": mask,
+            "method": record.get("method"),
+            "cut_turn": provenance.get("cut_turn"),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    token_hash = hashlib.sha256(payload).hexdigest()
+    if token_hash != record.get("token_sha256"):
+        raise ValueError("Frozen SFT token hash mismatch")
+    return {
+        "input_ids": ids,
+        "labels": labels,
+        "text_sha256": token_hash,
+        "task": record.get("task"),
+        "trial_name": record.get("trial_name"),
     }
 
 

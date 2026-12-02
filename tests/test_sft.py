@@ -1,3 +1,5 @@
+import hashlib
+import json
 import types
 
 import pytest
@@ -7,11 +9,58 @@ from k2_interp.sft import (
     chunked_causal_lm_loss,
     chunked_head_forward,
     encode_response_only,
+    frozen_sft_document,
     pack_documents,
     router_forward,
     split_prompt_response,
     use_differentiable_routers,
 )
+
+
+def valid_frozen_record():
+    ids = [0, 1, 2, 3]
+    mask = [0, 0, 1, 1]
+    payload = json.dumps(
+        {"input_ids": ids, "loss_mask": mask, "method": "dop853", "cut_turn": None},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    return {
+        "schema": "k2-drift/sft-record/1",
+        "trial_name": "rlc-transient-test",
+        "task": "rlc_transient-test",
+        "method": "dop853",
+        "input_ids": ids,
+        "loss_mask": mask,
+        "labels": [-100, -100, 2, 3],
+        "token_sha256": hashlib.sha256(payload).hexdigest(),
+        "provenance": {
+            "cut_turn": None,
+            "capture_screen": "passed",
+            "answer_hunting_screen": "passed",
+            "hidden_verifier": "passed",
+            "heldout_leak_gate": "passed",
+            "heldout_leak_report_sha256": "0" * 64,
+        },
+    }
+
+
+def test_frozen_sft_document_preserves_exact_ids_and_masks():
+    record = valid_frozen_record()
+    document = frozen_sft_document(record)
+    assert document["input_ids"] == record["input_ids"]
+    assert document["labels"] == record["labels"]
+    assert document["text_sha256"] == record["token_sha256"]
+    with pytest.raises(ValueError, match="compact or truncate"):
+        frozen_sft_document(record, max_tokens=3)
+    missing_gate = valid_frozen_record()
+    del missing_gate["provenance"]["heldout_leak_gate"]
+    with pytest.raises(ValueError, match="heldout_leak_gate"):
+        frozen_sft_document(missing_gate)
+    wrong_hash = valid_frozen_record()
+    wrong_hash["method"] = "matrix_exponential"
+    with pytest.raises(ValueError, match="hash mismatch"):
+        frozen_sft_document(wrong_hash)
 
 
 def test_response_only_mask_and_packing(tokenizer):

@@ -172,6 +172,113 @@ def prepare_a0(run_id: str = "a0-100m-v1", source_tokens: int = 110_000_000):
     return {key: value for key, value in manifest.items() if key != "batches"}
 
 
+@app.function(
+    image=image,
+    cpu=16,
+    memory=65536,
+    timeout=21600,
+    volumes={"/data": data_volume},
+)
+def prepare_generated(
+    run_id: str,
+    source_path: str,
+    token_budget: int = TOKEN_BUDGET,
+    max_document_tokens: int = STEP_TOKENS,
+):
+    """Pack screened generated trajectories using their exact frozen token IDs."""
+
+    import numpy as np
+
+    from k2_interp.sft import frozen_sft_document, pack_documents
+
+    source = Path("/data") / source_path
+    output = Path("/data") / run_id
+    completed_manifest = output / "manifest.json"
+    if completed_manifest.exists():
+        manifest = json.loads(completed_manifest.read_text())
+        if manifest["source"]["sha256"] != file_hash(source):
+            raise ValueError("Prepared run id belongs to a different generated source")
+        return {key: value for key, value in manifest.items() if key != "batches"}
+    if output.exists() and any(output.iterdir()):
+        raise ValueError("Incomplete generated preparation must be resumed explicitly")
+    output.mkdir(parents=True, exist_ok=True)
+    documents = []
+    excluded = []
+    with source.open() as handle:
+        for row_index, line in enumerate(handle):
+            if not line.strip():
+                continue
+            try:
+                document = frozen_sft_document(json.loads(line), max_tokens=max_document_tokens)
+            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+                excluded.append({"row_index": row_index, "reason": str(exc)})
+            else:
+                documents.append(document)
+    if not documents:
+        raise ValueError("No eligible generated SFT documents")
+    batches = pack_documents(documents, max_tokens=STEP_TOKENS)
+    records = []
+    selected_tokens = 0
+    selected_loss_tokens = 0
+    for batch_index, batch in enumerate(batches):
+        if selected_tokens >= token_budget:
+            break
+        ids = np.array(
+            [token for document in batch["documents"] for token in document["input_ids"]],
+            dtype=np.int32,
+        )
+        labels = np.array(
+            [label for document in batch["documents"] for label in document["labels"]],
+            dtype=np.int64,
+        )
+        name = f"batch-{batch_index:06d}.npz"
+        temporary = output / (name + ".tmp")
+        with temporary.open("wb") as handle:
+            np.savez(handle, input_ids=ids, labels=labels)
+        target = output / name
+        temporary.replace(target)
+        selected_tokens += batch["tokens"]
+        selected_loss_tokens += batch["loss_tokens"]
+        records.append(
+            {
+                "file": name,
+                "sha256": file_hash(target),
+                "lengths": batch["lengths"],
+                "tokens": batch["tokens"],
+                "loss_tokens": batch["loss_tokens"],
+                "document_sha256": [x["text_sha256"] for x in batch["documents"]],
+            }
+        )
+    manifest = {
+        "schema": "k2-interp/sft-data/1",
+        "run_id": run_id,
+        "source": {
+            "path": source_path,
+            "sha256": file_hash(source),
+            "selection": "exact frozen generated token IDs; model-produced tokens only",
+            "source_documents": len(documents),
+            "source_tokens": sum(len(x["input_ids"]) for x in documents),
+            "rejected_records": excluded,
+            "generated_tasks_only": True,
+            "heldout_leak_gate": "passed for every included record",
+            "snorkel_tasks_or_trajectories": False,
+            "benchmark_tasks_or_trajectories": False,
+        },
+        "checkpoint": CHECKPOINT,
+        "checkpoint_revision": REVISION,
+        "step_token_bound": STEP_TOKENS,
+        "max_document_tokens": max_document_tokens,
+        "token_budget": token_budget,
+        "steps": len(records),
+        "tokens": selected_tokens,
+        "loss_tokens": selected_loss_tokens,
+        "batches": records,
+    }
+    save_json(output / "manifest.json", manifest)
+    data_volume.commit()
+    return {key: value for key, value in manifest.items() if key != "batches"}
+
+
 def read_batch(root: Path, record: dict):
     import numpy as np
 

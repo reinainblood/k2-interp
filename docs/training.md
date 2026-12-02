@@ -29,6 +29,32 @@ function limit is handled by optimizer/data checkpoints and resumption.
 - Optimizer/scheduler/data state saved every 250 steps and at completion.
 - `merge_attention` merges the final adapter into a standalone full checkpoint.
 
+## Generated A2 data
+
+Upload the selected JSONL to the private FDR data volume, then call
+`prepare_generated` with its volume-relative path. Every record must use schema
+`k2-drift/sft-record/1` and carry passed hidden-verifier, capture,
+answer-hunting, and held-out leak screens plus the leak-report hash.
+Preparation validates the exact frozen token IDs, recomputes the model-only
+labels and token hash, and refuses to compact or truncate documents above the
+training limit. The manifest records every exclusion and both source and batch
+hashes. Snorkel tasks, benchmark tasks, and benchmark trajectories are not
+accepted.
+
+```sh
+modal volume put --env=FDR k2-interp-sft-data selected.jsonl incoming/a2.jsonl
+uv run python - <<'PY'
+import modal
+f = modal.Function.from_name(
+    "k2-interp-sft-training-a2v1", "prepare_generated", environment_name="FDR"
+)
+print(f.remote("a2-rlc-v1", "incoming/a2.jsonl"))
+PY
+```
+
+Start the resulting arm with `train_attention` using the same prepared run ID
+as both `run_id` and `data_run`, then merge it with `merge_attention`.
+
 The previous exact-SFT3 feasibility receipt measured 939.4 input tokens/second
 at 32,768 tokens per step on eight H200s. This gives about 29.6 hours for 100M
 tokens before checkpoint/eval/merge overhead; it is not a claim that the new
