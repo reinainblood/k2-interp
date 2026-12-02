@@ -55,6 +55,12 @@ PY
 Start the resulting arm with `train_attention` using the same prepared run ID
 as both `run_id` and `data_run`, then merge it with `merge_attention`.
 
+After each new data increment, deploy a fresh `K2_SFT_APP_VERSION` before
+calling `train_attention`. A read-only data mount may not include a manifest
+created after the app version was deployed. Verify the manifest and batch
+hashes first; a retry on the fresh mount then uses the identical run ID and
+training request.
+
 The previous exact-SFT3 feasibility receipt measured 939.4 input tokens/second
 at 32,768 tokens per step on eight H200s. This gives about 29.6 hours for 100M
 tokens before checkpoint/eval/merge overhead; it is not a claim that the new
