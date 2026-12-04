@@ -211,14 +211,16 @@ class K2InterpAPI(ModelAPI):
                 f"k2interp: unknown model args {sorted(model_args)}; proxy credentials are "
                 "read from MODAL_PROXY_TOKEN_ID / MODAL_PROXY_TOKEN_SECRET only"
             )
-        if model_name not in CHECKPOINTS:
+        custom_revision = os.environ.get("K2_CHECKPOINT_REVISION", "")
+        if model_name not in CHECKPOINTS and not re.fullmatch(r"[0-9a-f]{40}", custom_revision):
             raise ValueError(
-                f"k2interp: unknown checkpoint {model_name!r}; use one of {sorted(CHECKPOINTS)}"
+                f"k2interp: unknown checkpoint {model_name!r}; use a registered checkpoint "
+                "or set K2_CHECKPOINT_REVISION to its immutable 40-character base revision"
             )
         if _bool(stream):
             raise ValueError("k2interp: streaming is not supported by the k2-interp gateway")
         self.checkpoint = model_name
-        self.revision = CHECKPOINTS[model_name]
+        self.revision = CHECKPOINTS.get(model_name, custom_revision)
         if backend not in ("reference", "vllm"):
             raise ValueError("k2interp: backend must be reference or vllm")
         self.backend = backend

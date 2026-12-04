@@ -42,6 +42,11 @@ The model name is the registry checkpoint tag. Model args (`-M`):
 | `trace_dir` | `$K2_INTERP_TRACE_DIR` or `logs/k2trace` | root for frozen traces |
 | `request_timeout` | `3600` | seconds per HTTP request |
 
+For a merged SFT arm, use its served checkpoint name and set
+`K2_CHECKPOINT_REVISION` to the immutable 40-character SFT3 base revision. The
+provider still rejects any response whose served name or base revision differs;
+an unregistered name without that explicit revision is rejected.
+
 Proxy credentials are read from `MODAL_PROXY_TOKEN_ID` / `MODAL_PROXY_TOKEN_SECRET`
 (sent as `Modal-Key` / `Modal-Secret`, as in Harbor), or from
 `MODAL_FDR_PROXY_TOKEN` (sent as a bearer token). They are read only from the

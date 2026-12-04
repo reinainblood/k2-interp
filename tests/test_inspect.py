@@ -337,6 +337,7 @@ def test_frozen_schema_parity_with_harbor(creds, monkeypatch):
 
 
 def test_checkpoint_mismatch_tools_and_streaming(creds, monkeypatch):
+    monkeypatch.delenv("K2_CHECKPOINT_REVISION", raising=False)
     with pytest.raises(ValueError, match="unknown checkpoint"):
         K2InterpAPI("not_a_checkpoint")
     with pytest.raises(ValueError, match="streaming"):
@@ -362,11 +363,23 @@ def test_checkpoint_mismatch_tools_and_streaming(creds, monkeypatch):
         asyncio.run(model.generate(msgs, [], "auto", GenerateConfig(stream_idle_timeout=5)))
     with pytest.raises(NotImplementedError, match="num_choices"):
         model.payload(msgs, GenerateConfig(num_choices=2))
-
     monkeypatch.delenv("MODAL_PROXY_TOKEN_SECRET")
     monkeypatch.setattr(harbor, "post_json", FakeGateway(GOOD))
     with pytest.raises(ValueError, match="MODAL_PROXY_TOKEN_SECRET"):
         asyncio.run(model.generate(msgs, [], "auto", GenerateConfig()))
+
+
+def test_merged_checkpoint_requires_and_uses_explicit_revision(creds, monkeypatch):
+    monkeypatch.delenv("K2_CHECKPOINT_REVISION", raising=False)
+    with pytest.raises(ValueError, match="K2_CHECKPOINT_REVISION"):
+        K2InterpAPI("a0_100m", endpoint="https://example.modal.run")
+    monkeypatch.setenv("K2_CHECKPOINT_REVISION", CHECKPOINTS["sft_3_1500"])
+    model = K2InterpAPI("a0_100m", endpoint="https://example.modal.run", backend="vllm")
+    assert model.checkpoint == "a0_100m"
+    assert model.revision == CHECKPOINTS["sft_3_1500"]
+    model._check_identity(
+        {"model": "a0_100m", "k2_interp": {"revision": CHECKPOINTS["sft_3_1500"]}}
+    )
 
 
 def test_provider_resolves_through_entry_point(creds):
