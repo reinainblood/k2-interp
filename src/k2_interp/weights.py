@@ -137,9 +137,7 @@ def native_load(checkpoint: str, root: str | Path, merged_path: str | Path | Non
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     path, lock = (
-        ready(checkpoint, root)
-        if merged_path is None
-        else ready_merged(merged_path, checkpoint)
+        ready(checkpoint, root) if merged_path is None else ready_merged(merged_path, checkpoint)
     )
     # HF 5.13's four materialization threads can contend in the CUDA driver's
     # host-to-device transfer lock on large memory-mapped K2 shards. The reference
