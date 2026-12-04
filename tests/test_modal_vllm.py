@@ -2,7 +2,13 @@ import json
 
 import pytest
 
-from k2_interp.modal_vllm import validate_merged_checkpoint
+from k2_interp.modal_vllm import CHECKPOINT, REVISION, VLLM_URL, validate_merged_checkpoint
+
+
+def test_transport_identity_matches_serving_checkpoint():
+    assert CHECKPOINT == "sft_3_1500"
+    assert REVISION == "cfd157f11804b290c47521311874fa24870c5b1e"
+    assert VLLM_URL.endswith("k2-interp-vllm-sft-3-1500-serve.us-east.modal.run")
 
 
 def merged_receipt(revision="base-revision", weight_bytes=7):

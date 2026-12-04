@@ -6,7 +6,7 @@ import os
 
 import modal
 
-from k2_interp.modal_vllm import transport_image
+from k2_interp.modal_vllm import VLLM_URL, transport_image
 from k2_interp.registry import CHECKPOINTS
 from k2_interp.transport_common import post_with_result_poll
 
@@ -20,10 +20,7 @@ def request(payload: dict):
 
     from k2_interp.harbor import normalize_vllm_response
 
-    base_url = os.environ.get(
-        "K2_VLLM_URL",
-        "https://snorkelai-fdr--k2-interp-vllm-sft-3-1500-serve.us-east.modal.run",
-    )
+    base_url = os.environ.get("K2_VLLM_URL", VLLM_URL)
     token = os.environ.get("MODAL_FDR_PROXY_TOKEN")
     if token:
         headers = {"Authorization": "Bearer " + token}

@@ -30,6 +30,9 @@ MODEL_PATH = Path(CUSTOM_MODEL_PATH) if CUSTOM_MODEL_PATH else Path("/weights") 
 APP_NAME = (
     "k2-interp-vllm-" + CHECKPOINT.replace("_", "-") + os.environ.get("K2_VLLM_APP_SUFFIX", "")
 )
+VLLM_URL = os.environ.get(
+    "K2_VLLM_URL", f"https://snorkelai-fdr--{APP_NAME}-serve.us-east.modal.run"
+)
 # Resolved from vllm/vllm-openai:latest (linux/amd64) on 2026-11-30. The
 # official K2 recipe specifies latest; pin the actual artifact for reproducibility.
 VLLM_IMAGE = (
@@ -68,6 +71,14 @@ transport_image = (
     .add_local_file(str(PROJECT / "pyproject.toml"), "/opt/k2-interp/pyproject.toml", copy=True)
     .add_local_file(str(PROJECT / "README.md"), "/opt/k2-interp/README.md", copy=True)
     .run_commands("pip install --no-deps /opt/k2-interp")
+    .env(
+        {
+            "K2_CHECKPOINT": CHECKPOINT,
+            "K2_MODEL_PATH": CUSTOM_MODEL_PATH or "",
+            "K2_CHECKPOINT_REVISION": REVISION,
+            "K2_VLLM_URL": VLLM_URL,
+        }
+    )
 )
 
 
