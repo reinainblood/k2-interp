@@ -52,7 +52,7 @@ from . import harbor
 from .harbor import FrozenTrajectory, chat_payload
 from .registry import CHECKPOINTS
 
-PROVIDER_VERSION = "0.1.0"
+PROVIDER_VERSION = "0.1.1"
 PROVIDER_NAME = "k2interp"
 STORE_KEY = "k2_interp"
 MESSAGE_KEY = "k2_interp"  # ChatMessageAssistant.metadata key holding the raw server message
@@ -197,8 +197,10 @@ class K2InterpAPI(ModelAPI):
         api_key: str | None = None,
         config: GenerateConfig | None = None,
         endpoint: str | None = None,
+        backend: str = "reference",
+        transport_app: str | None = None,
         capture_router: bool = False,
-        max_context: int = 262144,
+        max_context: int = 524288,
         trace_dir: str | None = None,
         request_timeout: int = 3600,
         stream: bool = False,
@@ -210,14 +212,20 @@ class K2InterpAPI(ModelAPI):
                 f"k2interp: unknown model args {sorted(model_args)}; proxy credentials are "
                 "read from MODAL_PROXY_TOKEN_ID / MODAL_PROXY_TOKEN_SECRET only"
             )
-        if model_name not in CHECKPOINTS:
+        custom_revision = os.environ.get("K2_CHECKPOINT_REVISION", "")
+        if model_name not in CHECKPOINTS and not re.fullmatch(r"[0-9a-f]{40}", custom_revision):
             raise ValueError(
-                f"k2interp: unknown checkpoint {model_name!r}; use one of {sorted(CHECKPOINTS)}"
+                f"k2interp: unknown checkpoint {model_name!r}; use a registered checkpoint "
+                "or set K2_CHECKPOINT_REVISION to its immutable 40-character base revision"
             )
         if _bool(stream):
             raise ValueError("k2interp: streaming is not supported by the k2-interp gateway")
         self.checkpoint = model_name
-        self.revision = CHECKPOINTS[model_name]
+        self.revision = CHECKPOINTS.get(model_name, custom_revision)
+        if backend not in ("reference", "vllm"):
+            raise ValueError("k2interp: backend must be reference or vllm")
+        self.backend = backend
+        self.transport_app = transport_app
         self.endpoint = endpoint or base_url or os.environ.get("K2_INTERP_ENDPOINT")
         if not self.endpoint:
             raise ValueError("k2interp: set K2_INTERP_ENDPOINT or -M endpoint=https://...")
@@ -239,7 +247,7 @@ class K2InterpAPI(ModelAPI):
         return "all"
 
     def connection_key(self) -> str:
-        return f"{self.endpoint}|{self.checkpoint}"
+        return f"{self.endpoint}|{self.checkpoint}|{self.transport_app or 'http'}"
 
     def should_retry(self, ex: Exception) -> bool:
         if isinstance(ex, GatewayError):
@@ -249,12 +257,15 @@ class K2InterpAPI(ModelAPI):
     # -- request building ---------------------------------------------------------------
 
     def _headers(self) -> dict:
+        bearer = os.environ.get("MODAL_FDR_PROXY_TOKEN")
+        if bearer:
+            return {"Authorization": "Bearer " + bearer}
         token_id = os.environ.get("MODAL_PROXY_TOKEN_ID")
         token_secret = os.environ.get("MODAL_PROXY_TOKEN_SECRET")
         if not (token_id and token_secret):
             raise ValueError(
-                "Modal proxy credentials missing: set MODAL_PROXY_TOKEN_ID and "
-                "MODAL_PROXY_TOKEN_SECRET"
+                "Modal proxy credentials missing: set MODAL_FDR_PROXY_TOKEN, or "
+                "MODAL_PROXY_TOKEN_ID and MODAL_PROXY_TOKEN_SECRET"
             )
         return {"Modal-Key": token_id, "Modal-Secret": token_secret}
 
@@ -278,13 +289,18 @@ class K2InterpAPI(ModelAPI):
             raise NotImplementedError("k2interp: num_choices > 1 is not supported")
         if config.stop_seqs:
             raise NotImplementedError("k2interp: stop sequences are not supported")
-        return chat_payload(
+        payload = chat_payload(
             to_gateway_messages(input),
             checkpoint=self.checkpoint,
             max_context=self.max_context,
             capture_router=self.capture_router,
+            backend=self.backend,
             **self.sampling(config),
         )
+        # This provider currently accepts only text-protocol solvers. Do not
+        # offer Harbor's exec tool and accidentally change their scaffold.
+        payload.pop("tools", None)
+        return payload
 
     def _check_identity(self, response: dict) -> None:
         served = response.get("model")
@@ -303,10 +319,20 @@ class K2InterpAPI(ModelAPI):
             )
 
     def _post(self, payload: dict) -> dict:
+        if self.transport_app:
+            import modal
+
+            function = modal.Function.from_name(
+                self.transport_app, "request", environment_name="FDR"
+            )
+            return function.remote(payload)
         url = self.endpoint.rstrip("/") + "/v1/chat/completions"
         try:
             # Resolved through the harbor module so tests patch one function for both.
-            return harbor.post_json(url, payload, self._headers(), self.request_timeout)
+            response = harbor.post_json(url, payload, self._headers(), self.request_timeout)
+            if self.backend == "vllm":
+                return harbor.normalize_vllm_response(response, self.checkpoint)
+            return response
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode(errors="replace")[:2000]
             raise GatewayError(exc.code, detail) from exc
@@ -331,6 +357,8 @@ class K2InterpAPI(ModelAPI):
                         "endpoint": self.endpoint,
                         "checkpoint": self.checkpoint,
                         "revision": self.revision,
+                        "backend": self.backend,
+                        "transport_app": self.transport_app,
                         "sampling": self.sampling(config),
                         "max_context": self.max_context,
                         "capture_router": self.capture_router,

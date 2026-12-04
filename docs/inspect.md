@@ -27,7 +27,7 @@ export K2_INTERP_ENDPOINT=https://<your-app>.modal.run
 export MODAL_PROXY_TOKEN_ID=... MODAL_PROXY_TOKEN_SECRET=...
 uv run inspect eval examples/inspect/scicode_synth/task.py \
   --model k2interp/sft_3_1500 \
-  -M trace_dir=logs/k2trace -M max_context=262144 \
+  -M trace_dir=logs/k2trace -M max_context=524288 \
   --log-dir logs
 ```
 
@@ -36,14 +36,22 @@ The model name is the registry checkpoint tag. Model args (`-M`):
 | Arg | Default | Meaning |
 | --- | --- | --- |
 | `endpoint` | `$K2_INTERP_ENDPOINT` | gateway base URL (`--model-base-url` also works) |
+| `backend` | `reference` | `reference` or `vllm`; vLLM requests and normalizes exact prompt/completion token IDs |
+| `transport_app` | unset | use the named authenticated FDR Modal transport instead of direct HTTP |
 | `capture_router` | `false` | ask for summary routing fields live on every turn |
-| `max_context` | `262144` | sent as `max_context` on every request |
+| `max_context` | `524288` | sent as `max_context` on every request; overflow raises, never compacts |
 | `trace_dir` | `$K2_INTERP_TRACE_DIR` or `logs/k2trace` | root for frozen traces |
 | `request_timeout` | `3600` | seconds per HTTP request |
 
+For a merged SFT arm, use its served checkpoint name and set
+`K2_CHECKPOINT_REVISION` to the immutable 40-character SFT3 base revision. The
+provider still rejects any response whose served name or base revision differs;
+an unregistered name without that explicit revision is rejected.
+
 Proxy credentials are read from `MODAL_PROXY_TOKEN_ID` / `MODAL_PROXY_TOKEN_SECRET`
-only (sent as `Modal-Key` / `Modal-Secret`, as in Harbor), so they never appear in
-`EvalSpec.model_args` inside the log.
+(sent as `Modal-Key` / `Modal-Secret`, as in Harbor), or from
+`MODAL_FDR_PROXY_TOKEN` (sent as a bearer token). They are read only from the
+environment, so they never appear in `EvalSpec.model_args` inside the log.
 
 Requests are built with the Harbor adapter's own `chat_payload`. Sampling follows
 IFM's recommendation unless the eval overrides it with Inspect's generate config:

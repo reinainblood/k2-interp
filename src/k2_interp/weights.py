@@ -99,11 +99,46 @@ def ready(checkpoint: str, root: str | Path) -> tuple[Path, dict]:
     return path, lock
 
 
-def native_load(checkpoint: str, root: str | Path):
+def ready_merged(path: str | Path, base_checkpoint: str = "sft_3_1500") -> tuple[Path, dict]:
+    """Validate a standalone merged arm while preserving its immutable base identity."""
+
+    path = Path(path)
+    receipt_path = path / "merge-receipt.json"
+    receipt = json.loads(receipt_path.read_text())
+    base = receipt["base"]
+    if (
+        receipt.get("status") != "complete"
+        or base["checkpoint"] != base_checkpoint
+        or base["revision"] != CHECKPOINTS[base_checkpoint]
+    ):
+        raise ValueError("Merged checkpoint does not match the requested immutable base")
+    shards = sorted(path.glob("*.safetensors"))
+    if len(shards) != receipt["weight_shards"]:
+        raise ValueError("Merged checkpoint shard count mismatch")
+    if sum(shard.stat().st_size for shard in shards) != receipt["weight_bytes"]:
+        raise ValueError("Merged checkpoint byte count mismatch")
+    local_files = {
+        source.name: file_hash(source)
+        for source in path.iterdir()
+        if source.is_file() and source.suffix in (".py", ".json", ".jinja")
+    }
+    lock = {
+        "revision": base["revision"],
+        "weight_manifest_sha256": base["weight_manifest_sha256"],
+        "local_files": local_files,
+        "merged_receipt_sha256": file_hash(receipt_path),
+        "merged_run_id": receipt["run_id"],
+    }
+    return path, lock
+
+
+def native_load(checkpoint: str, root: str | Path, merged_path: str | Path | None = None):
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    path, lock = ready(checkpoint, root)
+    path, lock = (
+        ready(checkpoint, root) if merged_path is None else ready_merged(merged_path, checkpoint)
+    )
     # HF 5.13's four materialization threads can contend in the CUDA driver's
     # host-to-device transfer lock on large memory-mapped K2 shards. The reference
     # path uses sequential transfers; this does not change any tensor values.
@@ -131,7 +166,7 @@ def native_load(checkpoint: str, root: str | Path):
     model.requires_grad_(False)
     identity = {
         "repo_id": REPO_ID,
-        "checkpoint": checkpoint,
+        "checkpoint": lock.get("merged_run_id", checkpoint),
         "revision": lock["revision"],
         "weight_manifest_sha256": lock["weight_manifest_sha256"],
         "source_files": lock["local_files"],
@@ -145,6 +180,14 @@ def native_load(checkpoint: str, root: str | Path):
         "gpus": [torch.cuda.get_device_name(i) for i in range(8)],
         "code_revision": os.environ.get("K2_INTERP_CODE_REVISION", "unrecorded"),
     }
+    if merged_path is not None:
+        identity.update(
+            {
+                "base_checkpoint": checkpoint,
+                "merged_receipt_sha256": lock["merged_receipt_sha256"],
+                "merged_checkpoint": str(path),
+            }
+        )
     return model, tokenizer, identity
 
 

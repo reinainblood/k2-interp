@@ -181,10 +181,11 @@ The example's 1,024-token output limit is deliberately bounded. The current runt
 permits up to 8,192 newly generated tokens per request. Those limits differ from the
 longer output limit in IFM's example. A response that reaches the limit can contain
 only unfinished reasoning; `finish_reason: length` must remain visible in the data.
-The model's advertised context length is not a claim that this eight-GPU capture
-configuration has been validated at that length. Input plus reserved output must
-fit the request's explicit `max_context`; the runtime raises instead of silently
-discarding conversation history.
+The pinned model's native context limit is 524,288 tokens. Input plus reserved
+output must fit both the request's explicit `max_context` and that native limit;
+the runtime raises instead of silently discarding conversation history. This is a
+correctness boundary, not a claim that an eight-GPU capture at the full length has
+been performance-tested.
 
 For plain completion-style studies, provide `text` or exact `input_ids` rather
 than `messages`. For chat, preserve the assistant's full native message, including

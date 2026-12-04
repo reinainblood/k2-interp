@@ -217,13 +217,53 @@ def test_payload_and_reasoning_round_trip(creds):
     # IFM sampling defaults, the shared chat_payload shape, and the gateway contract.
     assert payload["temperature"] == 1.0 and payload["top_p"] == 0.95 and payload["seed"] == 7
     assert payload["chat_template_kwargs"] == {"reasoning_effort": "high"}
-    assert payload["model"] == "sft_3_1500" and payload["max_context"] == 262144
+    assert payload["model"] == "sft_3_1500" and payload["max_context"] == 524288
     assert "capture" not in payload
     ChatRequest.model_validate(payload)
     # Eval-level overrides apply.
     tuned = model.payload(history, GenerateConfig(temperature=0, seed=3, max_tokens=64))
     assert tuned["temperature"] == 0 and tuned["seed"] == 3 and tuned["max_tokens"] == 64
     assert "capture" in api(creds, capture_router=True).payload(history, GenerateConfig())
+
+
+def test_vllm_backend_payload_and_normalization(creds, monkeypatch):
+    model = api(creds, backend="vllm")
+    payload = model.payload([ChatMessageUser(content="solve")], GenerateConfig())
+    assert payload["return_token_ids"] is True
+    assert payload["logprobs"] is True
+    assert payload["top_logprobs"] == 0
+    assert "tools" not in payload
+    assert "max_context" not in payload
+    raw = {
+        "id": "chat-vllm-1",
+        "model": "sft_3_1500",
+        "prompt_token_ids": [11, 12],
+        "choices": [
+            {
+                "message": {"role": "assistant", "content": "answer", "reasoning": "thought"},
+                "token_ids": [13, 14],
+                "logprobs": {"content": [{"logprob": -0.1}, {"logprob": -0.2}]},
+                "finish_reason": "stop",
+            }
+        ],
+    }
+    monkeypatch.setattr(harbor, "post_json", lambda *args: raw)
+    normalized = model._post(payload)
+    model._check_identity(normalized)
+    assert normalized["k2_interp"]["input_ids"] == [11, 12]
+    assert normalized["k2_interp"]["output_ids"] == [13, 14]
+    assert normalized["choices"][0]["message"]["reasoning_content"] == "thought"
+    with pytest.raises(ValueError, match="Live router capture"):
+        api(creds, backend="vllm", capture_router=True).payload(
+            [ChatMessageUser(content="solve")], GenerateConfig()
+        )
+
+
+def test_bearer_proxy_credential(creds, monkeypatch):
+    monkeypatch.delenv("MODAL_PROXY_TOKEN_ID", raising=False)
+    monkeypatch.delenv("MODAL_PROXY_TOKEN_SECRET", raising=False)
+    monkeypatch.setenv("MODAL_FDR_PROXY_TOKEN", "bearer-test")
+    assert api(creds)._headers() == {"Authorization": "Bearer bearer-test"}
 
 
 def test_foreign_assistant_turns_get_reasoning_field():
@@ -297,6 +337,7 @@ def test_frozen_schema_parity_with_harbor(creds, monkeypatch):
 
 
 def test_checkpoint_mismatch_tools_and_streaming(creds, monkeypatch):
+    monkeypatch.delenv("K2_CHECKPOINT_REVISION", raising=False)
     with pytest.raises(ValueError, match="unknown checkpoint"):
         K2InterpAPI("not_a_checkpoint")
     with pytest.raises(ValueError, match="streaming"):
@@ -322,11 +363,59 @@ def test_checkpoint_mismatch_tools_and_streaming(creds, monkeypatch):
         asyncio.run(model.generate(msgs, [], "auto", GenerateConfig(stream_idle_timeout=5)))
     with pytest.raises(NotImplementedError, match="num_choices"):
         model.payload(msgs, GenerateConfig(num_choices=2))
-
     monkeypatch.delenv("MODAL_PROXY_TOKEN_SECRET")
     monkeypatch.setattr(harbor, "post_json", FakeGateway(GOOD))
     with pytest.raises(ValueError, match="MODAL_PROXY_TOKEN_SECRET"):
         asyncio.run(model.generate(msgs, [], "auto", GenerateConfig()))
+
+
+def test_merged_checkpoint_requires_and_uses_explicit_revision(creds, monkeypatch):
+    monkeypatch.delenv("K2_CHECKPOINT_REVISION", raising=False)
+    with pytest.raises(ValueError, match="K2_CHECKPOINT_REVISION"):
+        K2InterpAPI("a0_100m", endpoint="https://example.modal.run")
+    monkeypatch.setenv("K2_CHECKPOINT_REVISION", CHECKPOINTS["sft_3_1500"])
+    model = K2InterpAPI("a0_100m", endpoint="https://example.modal.run", backend="vllm")
+    assert model.checkpoint == "a0_100m"
+    assert model.revision == CHECKPOINTS["sft_3_1500"]
+    model._check_identity(
+        {"model": "a0_100m", "k2_interp": {"revision": CHECKPOINTS["sft_3_1500"]}}
+    )
+
+
+def test_modal_transport_uses_fdr_function_without_local_proxy(creds, monkeypatch):
+    import modal
+
+    monkeypatch.setenv("K2_CHECKPOINT_REVISION", CHECKPOINTS["sft_3_1500"])
+    model = K2InterpAPI(
+        "a0_100m",
+        endpoint="https://example.modal.run",
+        backend="vllm",
+        transport_app="k2-interp-transport-sft-3-1500-a0",
+    )
+    expected = response(
+        "a0_100m",
+        "answer",
+        "thinking",
+        [1, 2],
+        [3],
+        "run-a0",
+        rev=CHECKPOINTS["sft_3_1500"],
+    )
+
+    class FakeFunction:
+        def remote(self, payload):
+            assert payload["model"] == "a0_100m"
+            return expected
+
+    calls = []
+
+    def from_name(app, function, environment_name):
+        calls.append((app, function, environment_name))
+        return FakeFunction()
+
+    monkeypatch.setattr(modal.Function, "from_name", from_name)
+    assert model._post({"model": "a0_100m", "messages": []}) is expected
+    assert calls == [("k2-interp-transport-sft-3-1500-a0", "request", "FDR")]
 
 
 def test_provider_resolves_through_entry_point(creds):

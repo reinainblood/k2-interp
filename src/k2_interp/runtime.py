@@ -117,7 +117,14 @@ class Runtime:
             try:
                 with NativeTrace(self.model, spec.capture, sink, telemetry=telemetry) as trace:
                     result = self.execute(
-                        sample, spec.generation, trace, spec.max_context, deadline
+                        sample,
+                        spec.generation,
+                        trace,
+                        spec.max_context,
+                        deadline,
+                        replay_chunk_tokens=spec.replay_chunk_tokens,
+                        progress_every_tokens=spec.progress_every_tokens,
+                        progress_every_seconds=spec.progress_every_seconds,
                     )
                 result["sample"] = sample.model_dump()
                 result["input_sha256"] = digest(result["input_ids"])
@@ -141,17 +148,34 @@ class Runtime:
         trace: NativeTrace,
         max_context: int,
         deadline: float,
+        *,
+        replay_chunk_tokens: int = 8192,
+        progress_every_tokens: int = 32,
+        progress_every_seconds: float = 5.0,
     ) -> dict:
+        if replay_chunk_tokens < 1 or progress_every_tokens < 1 or progress_every_seconds <= 0:
+            raise ValueError("Replay/progress intervals must be positive")
         prompt, continuation = token_inputs(self.tokenizer, sample)
         if trace.telemetry:
             trace.telemetry.prompt(prompt, self.tokenizer, self.identity)
         extra = len(continuation) if continuation else generation.max_new_tokens
-        if len(prompt) + extra > max_context:
+        native_context = int(self.model.config.max_position_embeddings)
+        if len(prompt) + extra > min(max_context, native_context):
             raise ValueError(
                 "Prompt plus output exceeds request context bound; no truncation applied"
             )
         if max(prompt + continuation) >= self.model.config.vocab_size:
             raise ValueError("Input token exceeds vocabulary")
+        if continuation:
+            return self._teacher_forced(
+                prompt,
+                continuation,
+                trace,
+                deadline,
+                replay_chunk_tokens=replay_chunk_tokens,
+                progress_every_tokens=progress_every_tokens,
+                progress_every_seconds=progress_every_seconds,
+            )
         generator = None
         eos = self.model.generation_config.eos_token_id
         eos = {eos} if isinstance(eos, int) else set(eos or [])
@@ -160,6 +184,8 @@ class Runtime:
         forward_ids = prompt
         start = 0
         step = 0
+        last_commit_step = 0
+        last_commit_time = time.monotonic()
         # One final pass processes the last generated/teacher-forced token as well.
         while True:
             if time.monotonic() >= deadline:
@@ -185,18 +211,30 @@ class Runtime:
             logits = out.logits[0, -1].float()
             if generator is None:
                 generator = torch.Generator(device=logits.device).manual_seed(generation.seed)
+            finished = len(generated) == extra or bool(
+                generated and not continuation and generated[-1] in eos
+            )
             if trace.sink:
-                # Per-forward persistence also survives interruption during a long response.
                 trace.flush()
                 progress = {
-                    "input_ids": prompt,
-                    "output_ids": generated,
-                    "all_token_ids": all_ids,
-                    "output_logprobs": scores,
+                    "input_ids": tuple(prompt),
+                    "output_ids": tuple(generated),
+                    "all_token_ids": tuple(all_ids),
+                    "output_logprobs": tuple(scores),
                     "processed_tokens": len(all_ids),
                     "step": step,
                     "phase": phase,
                 }
+                # Keep the latest state in memory for failure/deadline recovery,
+                # but avoid a growing JSON write plus Volume commit per forward.
+                trace.sink.generation_progress = progress
+                now = time.monotonic()
+                commit_progress = (
+                    step == 0
+                    or finished
+                    or step - last_commit_step >= progress_every_tokens
+                    or now - last_commit_time >= progress_every_seconds
+                )
                 if trace.telemetry:
                     trace.telemetry.forward_complete(
                         trace.sink,
@@ -206,10 +244,13 @@ class Runtime:
                         self.tokenizer,
                         self.model.generation_config,
                         progress,
+                        persist=commit_progress,
                     )
-                else:
-                    trace.sink.checkpoint(progress)
-            if len(generated) == extra or (generated and not continuation and generated[-1] in eos):
+                elif commit_progress:
+                    trace.sink.checkpoint()
+                if commit_progress:
+                    last_commit_step, last_commit_time = step, now
+            if finished:
                 break
             next_token = (
                 continuation[len(generated)]
@@ -236,6 +277,121 @@ class Runtime:
             "continuation_logprob_mean": sum(scores) / len(scores) if continuation else None,
             "mode": "teacher_forced" if continuation else "generation",
             "finish_reason": "eos" if generated and generated[-1] in eos else "length",
+            "capture_alignment": "row at token position i is the activation processing token i, predicting i+1",
+        }
+
+    def _teacher_forced(
+        self,
+        prompt: list[int],
+        continuation: list[int],
+        trace: NativeTrace,
+        deadline: float,
+        *,
+        replay_chunk_tokens: int,
+        progress_every_tokens: int,
+        progress_every_seconds: float,
+    ) -> dict:
+        """Replay full context in KV-cached chunks, preserving the prompt boundary."""
+        all_ids = prompt + continuation
+        total = len(all_ids)
+        target_start = len(prompt) - 1
+        cached = None
+        scores = []
+        start = 0
+        step = 0
+        last_commit_step = 0
+        last_commit_time = time.monotonic()
+        while start < total:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Run wall-time limit reached; partial trace retained")
+            end = min(total, start + replay_chunk_tokens)
+            if start < len(prompt):
+                # Keep the original prefill intact. Besides avoiding a second
+                # kernel-shape change, this makes the usual Harbor case (one
+                # continuation token) identical to the legacy two-forward replay.
+                end = min(end, len(prompt))
+            forward_ids = all_ids[start:end]
+            phase = "prefill" if end <= len(prompt) else "teacher_forced"
+            trace.begin(
+                list(range(start, end)),
+                step=step,
+                phase=phase,
+                token_ids=forward_ids,
+            )
+            target_begin = max(start, target_start)
+            target_end = min(end, total - 1)
+            keep = max(1, end - target_begin)
+            out = self.model(
+                input_ids=torch.tensor([forward_ids], device=self.device),
+                attention_mask=torch.ones((1, total), dtype=torch.long, device=self.device),
+                past_key_values=cached,
+                use_cache=True,
+                return_dict=True,
+                logits_to_keep=keep,
+            )
+            cached = out.past_key_values
+            if target_end > target_begin:
+                logp = out.logits[0, : target_end - target_begin].float().log_softmax(-1)
+                expected = torch.tensor(
+                    [all_ids[position + 1] for position in range(target_begin, target_end)],
+                    device=logp.device,
+                )
+                scores.extend(logp.gather(-1, expected[:, None]).squeeze(-1).tolist())
+            finished = end == total
+            if trace.sink:
+                trace.flush()
+                progress = {
+                    "input_ids": tuple(prompt),
+                    "output_ids": tuple(continuation),
+                    "all_token_ids": tuple(all_ids),
+                    "output_logprobs": tuple(scores),
+                    "processed_tokens": end,
+                    "step": step,
+                    "phase": phase,
+                }
+                trace.sink.generation_progress = progress
+                now = time.monotonic()
+                commit_progress = (
+                    step == 0
+                    or finished
+                    or step - last_commit_step >= progress_every_tokens
+                    or now - last_commit_time >= progress_every_seconds
+                )
+                if trace.telemetry:
+                    trace.telemetry.forward_complete(
+                        trace.sink,
+                        prompt,
+                        continuation,
+                        scores,
+                        self.tokenizer,
+                        self.model.generation_config,
+                        progress,
+                        persist=commit_progress,
+                    )
+                elif commit_progress:
+                    trace.sink.checkpoint()
+                if commit_progress:
+                    last_commit_step, last_commit_time = step, now
+            start = end
+            step += 1
+        if len(scores) != len(continuation):
+            raise AssertionError("Teacher-forced logprob alignment mismatch")
+        eos = self.model.generation_config.eos_token_id
+        eos = {eos} if isinstance(eos, int) else set(eos or [])
+        return {
+            "input_ids": prompt,
+            "output_ids": continuation,
+            "all_token_ids": all_ids,
+            "token_text": self.tokenizer.convert_ids_to_tokens(all_ids),
+            "output_text": self.tokenizer.decode(continuation, skip_special_tokens=False),
+            "assistant_message": response_message(
+                self.tokenizer, self.model.generation_config, prompt, continuation
+            ),
+            "output_logprobs": scores,
+            "continuation_logprob_sum": sum(scores),
+            "continuation_logprob_mean": sum(scores) / len(scores),
+            "mode": "teacher_forced",
+            "finish_reason": "eos" if continuation[-1] in eos else "length",
             "capture_alignment": "row at token position i is the activation processing token i, predicting i+1",
         }
 

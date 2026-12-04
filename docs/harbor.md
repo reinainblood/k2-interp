@@ -39,10 +39,13 @@ harbor run -p tasks -a k2_interp.harbor:K2Agent \
 harbor agent schema k2_interp.harbor:K2Agent    # every option and its default
 ```
 
-The chat endpoint has no native tool calling, so the protocol is text: at most
-one fenced `bash` block per assistant turn, executed in the container, with
-stdout and stderr returned as the next user message (truncated to
-`output_chars`). The run ends when the assistant writes the submit token
+The reference chat endpoint uses text: at most one fenced `bash` block per
+assistant turn, executed in the container, with stdout and stderr returned as
+the next user message (truncated to `output_chars`). With `backend=vllm`, the
+adapter also advertises an `exec` function and returns structured `role=tool`
+results keyed by each call ID. Valid `exec`/shell calls execute; malformed JSON,
+missing commands, duplicate IDs, and unsupported tools are returned as protocol
+errors without being executed or rewritten. The run ends when the assistant writes the submit token
 (default `SUBMIT`) on its own line, after `max_turns`, after `max_idle_turns`
 consecutive turns with neither a block nor the token, or at Harbor's timeout.
 
@@ -72,6 +75,39 @@ history turn.
 Defaults follow IFM's recommended sampling (temperature 1.0, top-p 0.95, high
 reasoning effort) with a fixed seed. Greedy decoding is available but produces
 repetition loops that look exactly like an impasse; use it knowingly.
+
+### Batched vLLM rollout lane
+
+For behavioral rollouts that do not need live activations, `modal_vllm.py`
+serves the same immutable checkpoint with IFM's H200 recipe: BF16, eight-way
+tensor parallelism, expert parallelism, and the K2 reasoning/tool parsers.
+The official recipe currently names `vllm/vllm-openai:latest`; the deployment
+pins the linux/amd64 image resolved on 2026-11-30
+(`sha256:cf5b2fdd087eb4f6d261736967cc5cde974bd22ff4df50365f8fa419b6b4c484`).
+
+```sh
+K2_CHECKPOINT=sft_3_1500 uv run modal deploy --env=FDR -m k2_interp.modal_vllm
+export K2_INTERP_ENDPOINT=https://<your-vllm-app>.modal.run
+harbor run -p tasks -a k2_interp.harbor:K2Agent \
+  --ak backend=vllm --ak checkpoint=sft_3_1500 --ak seed=7 \
+  --ak temperature=1.0 --ak top_p=0.95 \
+  -n 1 --jobs-dir results --job-name a0-sft3-vllm
+```
+
+The adapter asks vLLM for `return_token_ids` and sampled-token logprobs, then
+normalizes the server's actual `prompt_token_ids`, choice `token_ids`, and
+`logprobs.content` into the same frozen-trajectory schema. Missing or mismatched
+identity is an error; the adapter never retokenizes rendered text to fill it in.
+`capture_router=true` is rejected on this backend. Activation capture remains
+on the reference runtime, using the frozen IDs for teacher-forced replay.
+
+The server is started with `--max-model-len 524288`, matching the pinned model's
+native `max_position_embeddings`. Requests beyond that boundary fail; neither the
+server nor the adapter compacts or silently truncates a trajectory.
+
+The serving lane is not a parity claim. Before using its scores as baselines,
+replay a sample of its trajectories on the full-precision reference runtime and
+compare per-token logprobs under the locked parity protocol.
 
 Checkpoints without a trained reasoning channel (mid-training ones) will not
 close a think tag the template opened, so their "reasoning" is ordinary
@@ -105,13 +141,25 @@ restricts to those labels. `--checkpoints spine` and `all` expand as in `batch`.
 | `b2` | `resid_post`, `moe_out` at all 58 MoE layers (or `--layers`) | the impasse, early, and midpoint windows (`--window`) | direction finding, dictionaries, crosscoders |
 | `b3` | `resid_post`, `moe_out` at `--layers` | all | per-token curves on a frozen layer set |
 
-Each sample teacher-forces `final_sequence[:-1]` with the last token as the
-continuation, so prefill captures every position in one forward. Windows are
-absolute positions in `final_sequence`: `impasse` is the last `--window` tokens
-of the final completion; `early` is tokens `window..2*window` of the first
-completion when it can be located in the final prompt; `midpoint` straddles the
-middle of the sequence. Earlier turns are searched for inside the final prompt
-only when at least 8 tokens long, because short completions recur by chance.
+Each sample supplies `final_sequence[:-1]` with the last token as the continuation.
+Replay preserves the original prompt prefill, then processes the continuation in
+one forward or bounded KV-cached chunks (`RunSpec.replay_chunk_tokens`, default
+8,192). Long prompts are chunked on the same bound. It never steps through the
+continuation one token at a time. Capture windows restrict only which activations
+are recorded; they never remove preceding context. Sequences beyond 524,288
+tokens, or the model's native capacity, are rejected without compaction.
+
+For the usual Harbor sample with one continuation token, this is exactly the
+legacy two-forward schedule. Multi-token continuation batching can change MoE
+routing through kernel-shape roundoff; do not mix those captures with
+token-stepped captures as though the values were bitwise-identical.
+
+Windows are absolute positions in `final_sequence`: `impasse` is the last
+`--window` tokens of the final completion; `early` is tokens `window..2*window` of
+the first completion when it can be located in the final prompt; `midpoint`
+straddles the middle of the sequence. Earlier turns are searched for inside the
+final prompt only when at least 8 tokens long, because short completions recur by
+chance.
 
 Labels on every sample: `outcome`, `benchmark`, `split`, `case_id`, `turns`,
 `final_prompt_length`, `stop` (`submitted`, `idle`, `max_turns` from the adapter;
