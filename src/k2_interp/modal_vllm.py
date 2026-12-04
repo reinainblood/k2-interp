@@ -18,10 +18,15 @@ from k2_interp.transport_common import post_with_result_poll
 ENVIRONMENT = "FDR"
 PROJECT = Path(__file__).resolve().parents[2]
 CHECKPOINT = os.environ.get("K2_CHECKPOINT", "sft_3_1500")
-if CHECKPOINT not in CHECKPOINTS:
+CUSTOM_MODEL_PATH = os.environ.get("K2_MODEL_PATH")
+if not CUSTOM_MODEL_PATH and CHECKPOINT not in CHECKPOINTS:
     raise ValueError("K2_CHECKPOINT is not in the immutable checkpoint registry")
-REVISION = CHECKPOINTS[CHECKPOINT]
-MODEL_PATH = Path("/weights") / REVISION
+REVISION = (
+    os.environ.get("K2_CHECKPOINT_REVISION", CHECKPOINTS["sft_3_1500"])
+    if CUSTOM_MODEL_PATH
+    else CHECKPOINTS[CHECKPOINT]
+)
+MODEL_PATH = Path(CUSTOM_MODEL_PATH) if CUSTOM_MODEL_PATH else Path("/weights") / REVISION
 APP_NAME = (
     "k2-interp-vllm-" + CHECKPOINT.replace("_", "-") + os.environ.get("K2_VLLM_APP_SUFFIX", "")
 )
@@ -34,6 +39,7 @@ VLLM_IMAGE = (
 app = modal.App(APP_NAME)
 weights = modal.Volume.from_name("k2-interp-weights", environment_name=ENVIRONMENT)
 legacy = modal.Volume.from_name("k2-horizon-bf16-weights", environment_name=ENVIRONMENT)
+runs = modal.Volume.from_name("k2-interp-sft-runs", environment_name=ENVIRONMENT)
 artifacts = modal.Volume.from_name("k2-interp-artifacts", environment_name=ENVIRONMENT)
 proxy = modal.Secret.from_name("lhm-glm53-proxy", environment_name=ENVIRONMENT)
 image = (
@@ -76,25 +82,36 @@ transport_image = (
     volumes={
         "/weights": weights.with_mount_options(read_only=True),
         "/legacy": legacy.with_mount_options(read_only=True),
+        "/out": runs.with_mount_options(read_only=True),
     },
 )
 @modal.concurrent(max_inputs=int(os.environ.get("K2_VLLM_MAX_INPUTS", "64")))
 @modal.web_server(8000, startup_timeout=1800, requires_proxy_auth=True)
 def serve():
-    lock = json.loads((MODEL_PATH / "snapshot.json").read_text())
-    if (
-        lock["checkpoint"] != CHECKPOINT
-        or lock["revision"] != REVISION
-        or not lock["weights_verified"]
-    ):
-        raise ValueError("Prepared snapshot does not match the requested immutable checkpoint")
-    shards = {k: v for k, v in lock["files"].items() if k.endswith(".safetensors")}
-    if len(shards) != 61:
-        raise ValueError("K2 Horizon requires exactly 61 verified weight shards")
-    for name, meta in shards.items():
-        path = MODEL_PATH / name
-        if not path.is_file() or path.stat().st_size != meta["size"]:
-            raise ValueError(f"Incomplete checkpoint shard: {name}")
+    if CUSTOM_MODEL_PATH:
+        receipt = json.loads((MODEL_PATH / "merge-receipt.json").read_text())
+        if receipt.get("status") != "complete" or receipt["base"]["revision"] != REVISION:
+            raise ValueError("Merged checkpoint does not match the requested base revision")
+        shards = sorted(MODEL_PATH.glob("*.safetensors"))
+        if len(shards) != receipt["weight_shards"]:
+            raise ValueError("Merged checkpoint shard count mismatch")
+        if sum(path.stat().st_size for path in shards) != receipt["weight_bytes"]:
+            raise ValueError("Merged checkpoint byte count mismatch")
+    else:
+        lock = json.loads((MODEL_PATH / "snapshot.json").read_text())
+        if (
+            lock["checkpoint"] != CHECKPOINT
+            or lock["revision"] != REVISION
+            or not lock["weights_verified"]
+        ):
+            raise ValueError("Prepared snapshot does not match the requested immutable checkpoint")
+        shards = {k: v for k, v in lock["files"].items() if k.endswith(".safetensors")}
+        if len(shards) != 61:
+            raise ValueError("K2 Horizon requires exactly 61 verified weight shards")
+        for name, meta in shards.items():
+            path = MODEL_PATH / name
+            if not path.is_file() or path.stat().st_size != meta["size"]:
+                raise ValueError(f"Incomplete checkpoint shard: {name}")
     names = (
         subprocess.check_output(
             ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], text=True
@@ -215,7 +232,7 @@ def smoke(base_url: str, run_id: str):
                 response = client.get(destination, headers=headers)
                 redirects += 1
             response.raise_for_status()
-            body = normalize_vllm_response(response.json(), CHECKPOINT)
+            body = normalize_vllm_response(response.json(), CHECKPOINT, REVISION)
             if not body["k2_interp"]["output_ids"]:
                 raise AssertionError("Smoke returned no output tokens")
             body["public_prompt"] = prompt

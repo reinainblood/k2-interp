@@ -7,6 +7,7 @@ import os
 import modal
 
 from k2_interp.modal_vllm import transport_image
+from k2_interp.registry import CHECKPOINTS
 from k2_interp.transport_common import post_with_result_poll
 
 app = modal.App("k2-interp-transport-sft-3-1500" + os.environ.get("K2_TRANSPORT_APP_SUFFIX", ""))
@@ -34,6 +35,10 @@ def request(payload: dict):
         headers = {"Modal-Key": ids[0][1], "Modal-Secret": secrets[0][1]}
     with httpx.Client(timeout=None) as client:
         response, redirects = post_with_result_poll(client, base_url, headers, payload)
-    body = normalize_vllm_response(response.json(), "sft_3_1500")
+    body = normalize_vllm_response(
+        response.json(),
+        os.environ.get("K2_CHECKPOINT", "sft_3_1500"),
+        os.environ.get("K2_CHECKPOINT_REVISION", CHECKPOINTS["sft_3_1500"]),
+    )
     body["transport_result_poll_redirects"] = redirects
     return body

@@ -1,6 +1,7 @@
 """Harbor adapter loop, frozen trajectories, replay spec generation, router features."""
 
 import asyncio
+import copy
 import json
 import subprocess
 import threading
@@ -126,6 +127,10 @@ def test_vllm_payload_and_response_preserve_actual_token_identity():
             }
         ],
     }
+    custom_response = copy.deepcopy(response)
+    custom_response["model"] = "a0_100m"
+    custom = normalize_vllm_response(custom_response, "a0_100m", "custom-base-revision")
+    assert custom["k2_interp"]["revision"] == "custom-base-revision"
     normalized = normalize_vllm_response(response, "sft_3_1500")
     assert normalized["k2_interp"]["input_ids"] == [11, 12, 13]
     assert normalized["k2_interp"]["output_ids"] == [21, 22]
