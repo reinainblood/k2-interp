@@ -3,7 +3,8 @@ import struct
 
 import pytest
 
-from k2_interp.weights import plan_placement
+from k2_interp.registry import CHECKPOINTS
+from k2_interp.weights import plan_placement, ready_merged
 
 
 def test_full_k2_geometry_is_balanced_without_loading_weights(tmp_path):
@@ -40,3 +41,43 @@ def test_full_k2_geometry_is_balanced_without_loading_weights(tmp_path):
     assert max(bytes_per_gpu.values()) < 110_000_000_000
     with pytest.raises(MemoryError):
         plan_placement(tmp_path, {i: 70_000_000_000 for i in range(8)})
+
+
+def write_merged_receipt(tmp_path, *, revision=None, weight_bytes=7):
+    receipt = {
+        "status": "complete",
+        "run_id": "a2-test-arm",
+        "base": {
+            "checkpoint": "sft_3_1500",
+            "revision": revision or CHECKPOINTS["sft_3_1500"],
+            "weight_manifest_sha256": "base-weight-manifest",
+        },
+        "weight_shards": 1,
+        "weight_bytes": weight_bytes,
+    }
+    (tmp_path / "merge-receipt.json").write_text(json.dumps(receipt))
+    (tmp_path / "model.safetensors").write_bytes(b"weights")
+    (tmp_path / "config.json").write_text(json.dumps({"num_hidden_layers": 61}))
+
+
+def test_merged_arm_preserves_base_identity_and_receipt(tmp_path):
+    write_merged_receipt(tmp_path)
+
+    path, lock = ready_merged(tmp_path)
+
+    assert path == tmp_path
+    assert lock["revision"] == CHECKPOINTS["sft_3_1500"]
+    assert lock["weight_manifest_sha256"] == "base-weight-manifest"
+    assert lock["merged_run_id"] == "a2-test-arm"
+    assert len(lock["merged_receipt_sha256"]) == 64
+    assert lock["local_files"]["config.json"]
+
+
+def test_merged_arm_rejects_wrong_base_or_incomplete_weights(tmp_path):
+    write_merged_receipt(tmp_path, revision="not-the-pinned-base")
+    with pytest.raises(ValueError, match="immutable base"):
+        ready_merged(tmp_path)
+
+    write_merged_receipt(tmp_path, weight_bytes=8)
+    with pytest.raises(ValueError, match="byte count"):
+        ready_merged(tmp_path)

@@ -16,7 +16,11 @@ from k2_interp.schema import ChatRequest, RunSpec
 
 ENVIRONMENT = "FDR"
 CHECKPOINT = os.environ.get("K2_CHECKPOINT", "sft_3_1500")
-if CHECKPOINT not in CHECKPOINTS:
+CUSTOM_MODEL_PATH = os.environ.get("K2_MODEL_PATH", "")
+BASE_CHECKPOINT = (
+    os.environ.get("K2_BASE_CHECKPOINT", "sft_3_1500") if CUSTOM_MODEL_PATH else CHECKPOINT
+)
+if BASE_CHECKPOINT not in CHECKPOINTS or (not CUSTOM_MODEL_PATH and CHECKPOINT not in CHECKPOINTS):
     raise ValueError("K2_CHECKPOINT is not in the immutable checkpoint registry")
 APP_NAME = "k2-interp-" + CHECKPOINT.replace("_", "-")
 PROJECT = Path(__file__).resolve().parents[2]
@@ -27,6 +31,8 @@ weights = modal.Volume.from_name(
 artifacts = modal.Volume.from_name(
     "k2-interp-artifacts", environment_name=ENVIRONMENT, create_if_missing=True
 )
+runs = modal.Volume.from_name("k2-interp-sft-runs", environment_name=ENVIRONMENT)
+run_mounts = {"/out": runs.with_mount_options(read_only=True)} if CUSTOM_MODEL_PATH else {}
 # Optional existing cache is read-only and must pass full shard hashes before reuse.
 reuse_volume = os.environ.get("K2_REUSE_VOLUME", "")
 legacy_mounts = (
@@ -52,6 +58,8 @@ image = (
             "TOKENIZERS_PARALLELISM": "false",
             "HF_DEACTIVATE_ASYNC_LOAD": "1",
             "K2_CHECKPOINT": CHECKPOINT,
+            "K2_BASE_CHECKPOINT": BASE_CHECKPOINT,
+            "K2_MODEL_PATH": CUSTOM_MODEL_PATH,
             "K2_REUSE_VOLUME": reuse_volume,
             "K2_IDLE_SECONDS": os.environ.get("K2_IDLE_SECONDS", "300"),
             "K2_INTERP_CODE_REVISION": os.environ.get("K2_INTERP_CODE_REVISION", "unrecorded"),
@@ -71,6 +79,8 @@ image = (
 def prepare_checkpoint(reuse_subdir: str = ""):
     from k2_interp.weights import prepare
 
+    if CUSTOM_MODEL_PATH:
+        raise ValueError("A merged arm needs no immutable snapshot preparation")
     if reuse_subdir and ("/" in reuse_subdir or ".." in reuse_subdir):
         raise ValueError("reuse_subdir must be a single checkpoint directory name")
     if reuse_subdir and not reuse_volume:
@@ -90,12 +100,17 @@ def prepare_checkpoint(reuse_subdir: str = ""):
     volumes={
         "/weights": weights.with_mount_options(read_only=True),
         **legacy_mounts,
+        **run_mounts,
     },
 )
 def preflight():
-    from k2_interp.weights import plan_placement, ready
+    from k2_interp.weights import plan_placement, ready, ready_merged
 
-    path, lock = ready(CHECKPOINT, "/weights")
+    path, lock = (
+        ready_merged(CUSTOM_MODEL_PATH, BASE_CHECKPOINT)
+        if CUSTOM_MODEL_PATH
+        else ready(CHECKPOINT, "/weights")
+    )
     _, placement = plan_placement(path, {i: 128_000_000_000 for i in range(8)})
     return {
         "checkpoint": CHECKPOINT,
@@ -122,6 +137,7 @@ def preflight():
     volumes={
         "/weights": weights.with_mount_options(read_only=True),
         **legacy_mounts,
+        **run_mounts,
         "/artifacts": artifacts,
     },
 )
@@ -138,7 +154,10 @@ class NativeWorker:
         from k2_interp.runtime import Runtime
         from k2_interp.weights import native_load
 
-        model, tokenizer, identity = native_load(CHECKPOINT, "/weights")
+        model, tokenizer, identity = native_load(
+            BASE_CHECKPOINT, "/weights", merged_path=CUSTOM_MODEL_PATH or None
+        )
+        identity["checkpoint"] = CHECKPOINT
         self.runtime = Runtime(
             model, tokenizer, identity, "/artifacts/" + CHECKPOINT, artifacts.commit
         )
