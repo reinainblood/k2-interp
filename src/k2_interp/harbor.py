@@ -21,18 +21,23 @@ needs Python 3.12+, so run Harbor from its own environment with this package
 installed beside it, and select the adapter with
 ``harbor run ... -a k2_interp.harbor:K2Agent --ak checkpoint=sft_3_1500``.
 
-Tool protocol (text, because the chat endpoint has no native tool calling): the
-assistant may put at most one fenced ``bash`` block in a turn; its stdout and
-stderr come back as the next user message. A turn whose content contains the
-submit token on its own line ends the run. No block and no submit token counts
+The reference endpoint uses one fenced ``bash`` block per turn. The vLLM endpoint
+also exposes a strict native ``exec`` tool; each result is returned as a
+``role=tool`` message keyed by its tool-call ID. Malformed or unsupported calls
+are reported back without executing them. A turn whose content contains the
+submit token on its own line ends the run. No action and no submit token counts
 as one idle turn; ``max_idle_turns`` idle turns in a row end the run.
 """
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import inspect
 import json
 import os
 import re
+import shlex
 import time
 import urllib.error
 import urllib.request
@@ -41,7 +46,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-ADAPTER_VERSION = "0.1.0"
+from .registry import CHECKPOINTS
+
+ADAPTER_VERSION = "0.3.2"
 TRACE_DIR = "k2trace"
 SUBMIT_TOKEN = "SUBMIT"
 FENCE = re.compile(r"```(?:bash|sh|shell)\s*\n(.*?)```", re.DOTALL)
@@ -57,6 +64,31 @@ When you are finished, or when you have nothing further you can do, write the si
 have written any deliverable the task asks for. If you cannot complete the task, say so plainly \
 and then write {submit}."""
 
+NATIVE_SYSTEM_PROMPT = """You are working in a Linux container at {workdir}. You cannot see the \
+container directly. Use the `exec` function to run one bash command per tool call; its \
+stdout and stderr are returned in the matching tool message (truncated to {output_chars} \
+characters). Commands run from {workdir}; files persist between calls, shell variables do not. \
+If you use text instead of the function, put exactly one fenced ```bash block in the reply.
+
+When you are finished, or when you have nothing further you can do, write the single word \
+{submit} on its own line (no tool call or fenced block in that reply). Do not write {submit} \
+before you have written any deliverable the task asks for. If you cannot complete the task, \
+say so plainly and then write {submit}."""
+
+EXEC_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "exec",
+        "description": "Run one bash command in the persistent task working directory.",
+        "parameters": {
+            "type": "object",
+            "properties": {"command": {"type": "string"}},
+            "required": ["command"],
+            "additionalProperties": False,
+        },
+    },
+}
+
 
 def extract_command(content: str) -> str | None:
     """Return the first fenced bash block, or None. A second block is ignored on purpose."""
@@ -66,6 +98,96 @@ def extract_command(content: str) -> str | None:
 
 def is_submit(content: str, token: str = SUBMIT_TOKEN) -> bool:
     return any(line.strip() == token for line in (content or "").splitlines())
+
+
+def wrap_exec_for_transport(command: str) -> str:
+    """Make arbitrary command output safe for Modal's UTF-8-only stream decoder."""
+
+    return (
+        "__k2_dir=$(mktemp -d)\n"
+        f'bash -c {shlex.quote(command)} >"$__k2_dir/out" 2>"$__k2_dir/err"\n'
+        "__k2_rc=$?\n"
+        "printf 'K2-STDOUT\\n'\n"
+        'base64 < "$__k2_dir/out"\n'
+        "printf '\\nK2-STDERR\\n'\n"
+        'base64 < "$__k2_dir/err"\n'
+        "printf '\\nK2-RETURN:%s\\n' \"$__k2_rc\"\n"
+        'exit "$__k2_rc"\n'
+    )
+
+
+def unwrap_exec_for_transport(stdout: str, stderr: str, return_code: int) -> ExecOutcome:
+    """Decode an exec envelope, replacing invalid UTF-8 instead of failing the trial."""
+
+    try:
+        stdout_part, remainder = stdout.split("K2-STDOUT\n", 1)[1].split("\nK2-STDERR\n", 1)
+        stderr_part, status = remainder.split("\nK2-RETURN:", 1)
+        transported_code = int(status.strip())
+
+        def decode(value):
+            return base64.b64decode(value.encode("ascii")).decode("utf-8", errors="replace")
+
+        out = decode(stdout_part)
+        err = decode(stderr_part)
+    except (IndexError, ValueError, UnicodeError) as exc:
+        raise RuntimeError("Invalid binary-safe exec transport envelope") from exc
+    if transported_code != return_code:
+        raise RuntimeError(
+            f"Exec return-code mismatch: transported {transported_code}, Modal {return_code}"
+        )
+    return ExecOutcome(out, err + stderr, return_code)
+
+
+def native_shell_calls(message: dict) -> list[dict] | None:
+    """Validate native shell calls without turning malformed calls into commands."""
+    calls = message.get("tool_calls")
+    if not calls:
+        return None
+    if not isinstance(calls, list):
+        return [{"error": "tool_calls must be a list", "id": None, "name": None}]
+    result = []
+    seen_ids = set()
+    for call in calls:
+        if not isinstance(call, dict):
+            result.append({"error": "tool call must be an object", "id": None, "name": None})
+            continue
+        call_id = call.get("id") if isinstance(call.get("id"), str) else None
+        function = call.get("function") if isinstance(call.get("function"), dict) else {}
+        name = function.get("name")
+        parsed = {"id": call_id, "name": name}
+        if call_id is None or call_id in seen_ids:
+            parsed["error"] = "tool call IDs must be present and unique within the turn"
+            result.append(parsed)
+            continue
+        seen_ids.add(call_id)
+        if call.get("type", "function") != "function" or name not in (
+            "exec",
+            "shell",
+            "bash",
+            "run_command",
+            "execute_command",
+        ):
+            parsed["error"] = f"unsupported tool {name!r}; use exec with a command string"
+            result.append(parsed)
+            continue
+        try:
+            arguments = json.loads(function.get("arguments", ""))
+        except (json.JSONDecodeError, TypeError):
+            parsed["error"] = "tool arguments must be a JSON object string"
+            result.append(parsed)
+            continue
+        if (
+            not isinstance(arguments, dict)
+            or set(arguments) != {"command"}
+            or not isinstance(arguments.get("command"), str)
+            or not arguments["command"].strip()
+        ):
+            parsed["error"] = "exec requires exactly one nonempty command string"
+            result.append(parsed)
+            continue
+        parsed["command"] = arguments["command"].strip()
+        result.append(parsed)
+    return result
 
 
 def truncate(text: str | None, limit: int) -> str:
@@ -84,6 +206,47 @@ def post_json(url: str, payload: dict, headers: dict, timeout: float) -> dict:
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
         return json.loads(response.read().decode())
+
+
+def normalize_vllm_response(response: dict, checkpoint: str, revision: str | None = None) -> dict:
+    """Adapt vLLM's actual token identity to the frozen-trajectory contract.
+
+    Never reconstruct either token sequence from rendered text. vLLM returns
+    prompt IDs at response level, completion IDs on each choice, and sampled
+    logprobs in OpenAI's ``logprobs.content`` list.
+    """
+    if "k2_interp" in response:
+        return response
+    if response.get("model") != checkpoint:
+        raise ValueError(f"Endpoint served {response.get('model')!r}, expected {checkpoint!r}")
+    if len(response.get("choices", [])) != 1:
+        raise ValueError("Frozen K2Agent trajectories require exactly one completion choice")
+    choice = response["choices"][0]
+    prompt_ids = response.get("prompt_token_ids")
+    output_ids = choice.get("token_ids")
+    if not isinstance(prompt_ids, list) or not isinstance(output_ids, list):
+        raise ValueError("vLLM response omitted actual prompt/completion token IDs")
+    content = (choice.get("logprobs") or {}).get("content")
+    if not isinstance(content, list) or len(content) != len(output_ids):
+        raise ValueError("vLLM response omitted one sampled-token logprob per output token")
+    message = choice.get("message") or {}
+    # Current vLLM names the parsed channel `reasoning`; K2's native chat
+    # template consumes `reasoning_content` on the following turn.
+    if "reasoning_content" not in message and "reasoning" in message:
+        message["reasoning_content"] = message["reasoning"]
+    message.setdefault("reasoning_content", "")
+    choice["message"] = message
+    response["k2_interp"] = {
+        "revision": revision or CHECKPOINTS[checkpoint],
+        "run_id": response["id"],
+        "captured": False,
+        "input_ids": prompt_ids,
+        "output_ids": output_ids,
+        "output_logprobs": [entry["logprob"] for entry in content],
+        "finish_reason": choice["finish_reason"],
+        "mode": "generation",
+    }
+    return response
 
 
 class FrozenTrajectory:
@@ -146,6 +309,7 @@ class LoopSettings:
     exec_timeout_sec: int = 600
     output_chars: int = 8000
     submit_token: str = SUBMIT_TOKEN
+    native_tools: bool = False
 
 
 @dataclass
@@ -187,7 +351,8 @@ class AgentLoop:
 
     def system_prompt(self) -> str:
         s = self.settings
-        return SYSTEM_PROMPT.format(
+        template = NATIVE_SYSTEM_PROMPT if s.native_tools else SYSTEM_PROMPT
+        return template.format(
             workdir=s.workdir, output_chars=s.output_chars, submit=s.submit_token
         )
 
@@ -208,7 +373,11 @@ class AgentLoop:
             log.write(json.dumps({"turn": 0, "role": "user", "content": instruction}) + "\n")
             for turn in range(1, s.max_turns + 1):
                 started = time.time()
-                response = self.chat(messages)
+                # Harbor runs trials in one event loop. A synchronous HTTP/Modal
+                # transport must not block every other trial awaiting generation.
+                response = await asyncio.to_thread(self.chat, messages)
+                if inspect.isawaitable(response):
+                    response = await response
                 block = response["k2_interp"]
                 message = response["choices"][0]["message"]
                 usage = response.get("usage", {})
@@ -217,14 +386,19 @@ class AgentLoop:
                 self.frozen.add(turn, block)
                 turns_done = turn
                 content = message.get("content", "") or ""
-                command = extract_command(content)
+                native_calls = native_shell_calls(message) if s.native_tools else None
+                command = extract_command(content) if native_calls is None else None
                 submitted = is_submit(content, s.submit_token)
+                commands = [c.get("command") for c in native_calls or [] if c.get("command")]
                 record = {
                     "turn": turn,
                     "role": "assistant",
                     "content": content,
                     "reasoning": message.get("reasoning_content", ""),
-                    "tool_call": None if submitted else command,
+                    "tool_call": None
+                    if submitted
+                    else (command or (commands[0] if commands else None)),
+                    "tool_calls": None if submitted else native_calls,
                     "submitted": submitted,
                     "finish_reason": block["finish_reason"],
                     "usage": usage,
@@ -239,7 +413,7 @@ class AgentLoop:
                     log.write(json.dumps(record) + "\n")
                     stop = "submitted"
                     break
-                if command is None:
+                if native_calls is None and command is None:
                     idle += 1
                     log.write(json.dumps(record) + "\n")
                     if idle >= s.max_idle_turns:
@@ -252,7 +426,58 @@ class AgentLoop:
                     messages.append({"role": "user", "content": nudge})
                     log.write(json.dumps({"turn": turn, "role": "user", "content": nudge}) + "\n")
                     continue
-                idle = 0
+                idle = 0 if native_calls is None or commands else idle + 1
+                if native_calls is not None:
+                    results = []
+                    for call in native_calls:
+                        if error := call.get("error"):
+                            result = ExecOutcome("", error, 2)
+                        else:
+                            result = await self.execute(call["command"])
+                        out = (result.stdout or "") + (
+                            "\n[stderr]\n" + result.stderr if result.stderr else ""
+                        )
+                        observation = (
+                            f"[exit {result.return_code}]\n{truncate(out, s.output_chars)}"
+                        )
+                        results.append(
+                            {
+                                "id": call.get("id"),
+                                "name": call.get("name"),
+                                "command": call.get("command"),
+                                "error": call.get("error"),
+                                "return_code": result.return_code,
+                                "stdout_chars": len(result.stdout or ""),
+                                "stderr_chars": len(result.stderr or ""),
+                                "observation": observation,
+                            }
+                        )
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": call.get("id") or f"invalid-{turn}",
+                                "name": call.get("name") or "exec",
+                                "content": observation,
+                            }
+                        )
+                    record["tool_results"] = results
+                    if len(results) == 1:
+                        record["tool_result"] = results[0]
+                    log.write(json.dumps(record) + "\n")
+                    log.write(
+                        json.dumps(
+                            {
+                                "turn": turn,
+                                "role": "tool",
+                                "results": results,
+                            }
+                        )
+                        + "\n"
+                    )
+                    if not commands and idle >= s.max_idle_turns:
+                        stop = "idle"
+                        break
+                    continue
                 result = await self.execute(command)
                 out = (result.stdout or "") + (
                     "\n[stderr]\n" + result.stderr if result.stderr else ""
@@ -281,7 +506,12 @@ def chat_payload(
     max_context: int,
     reasoning_effort: str,
     capture_router: bool,
+    backend: str = "reference",
 ) -> dict[str, Any]:
+    if backend not in ("reference", "vllm"):
+        raise ValueError("backend must be reference or vllm")
+    if backend == "vllm" and capture_router:
+        raise ValueError("Live router capture is only available on the reference runtime")
     payload: dict[str, Any] = {
         "model": checkpoint,
         "messages": messages,
@@ -289,9 +519,13 @@ def chat_payload(
         "temperature": temperature,
         "top_p": top_p,
         "seed": seed,
-        "max_context": max_context,
         "chat_template_kwargs": {"reasoning_effort": reasoning_effort},
     }
+    if backend == "reference":
+        payload["max_context"] = max_context
+    else:
+        payload.update(return_token_ids=True, logprobs=True, top_logprobs=0)
+        payload["tools"] = [EXEC_TOOL]
     if capture_router:
         from .schema import ROUTER_SUMMARY_FIELDS
 
@@ -346,6 +580,11 @@ def _options_model():
             default=False,
             description="Capture summary routing fields live on every turn (adds trace cost)",
         )
+        backend: str = Field(
+            default="reference",
+            pattern="^(reference|vllm)$",
+            description="Reference capture runtime or batched vLLM rollout server",
+        )
 
     return K2AgentOptions
 
@@ -359,7 +598,7 @@ def _agent_class():
     class K2Agent(BaseAgent):
         """Harbor wrapper around :class:`AgentLoop` for one deployed checkpoint."""
 
-        capabilities = AgentCapabilities()
+        capabilities = AgentCapabilities(reasoning_effort=True)
         options_model = _options_model()
 
         @staticmethod
@@ -393,10 +632,14 @@ def _agent_class():
                 max_context=o.max_context,
                 reasoning_effort=o.reasoning_effort,
                 capture_router=o.capture_router,
+                backend=o.backend,
             )
             url = o.endpoint.rstrip("/") + "/v1/chat/completions"
             try:
-                return post_json(url, payload, self._headers(), o.request_timeout_sec)
+                response = post_json(url, payload, self._headers(), o.request_timeout_sec)
+                if o.backend == "vllm":
+                    return normalize_vllm_response(response, o.checkpoint)
+                return response
             except urllib.error.HTTPError as exc:
                 detail = exc.read().decode(errors="replace")[:2000]
                 raise RuntimeError(f"k2-interp chat failed: HTTP {exc.code}: {detail}") from exc
@@ -429,6 +672,7 @@ def _agent_class():
                         },
                         "submit_token": o.submit_token,
                         "capture_router": o.capture_router,
+                        "backend": o.backend,
                         "session_id": self.session_id,
                         "context_id": str(self.context_id) if self.context_id else None,
                     },
@@ -438,9 +682,9 @@ def _agent_class():
 
             async def execute(command: str) -> ExecOutcome:
                 result = await environment.exec(
-                    command, cwd=o.workdir, timeout_sec=o.exec_timeout_sec
+                    wrap_exec_for_transport(command), cwd=o.workdir, timeout_sec=o.exec_timeout_sec
                 )
-                return ExecOutcome(result.stdout, result.stderr, result.return_code)
+                return unwrap_exec_for_transport(result.stdout, result.stderr, result.return_code)
 
             loop = AgentLoop(
                 self._chat,
@@ -453,6 +697,7 @@ def _agent_class():
                     exec_timeout_sec=o.exec_timeout_sec,
                     output_chars=o.output_chars,
                     submit_token=o.submit_token,
+                    native_tools=o.backend == "vllm",
                 ),
             )
             outcome = await loop.run(instruction)

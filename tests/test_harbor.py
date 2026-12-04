@@ -1,7 +1,10 @@
 """Harbor adapter loop, frozen trajectories, replay spec generation, router features."""
 
 import asyncio
+import copy
 import json
+import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -15,7 +18,11 @@ from k2_interp.harbor import (
     chat_payload,
     extract_command,
     is_submit,
+    native_shell_calls,
+    normalize_vllm_response,
     truncate,
+    unwrap_exec_for_transport,
+    wrap_exec_for_transport,
 )
 from k2_interp.harbor_replay import (
     build_specs,
@@ -37,6 +44,17 @@ def test_protocol_parsing():
     assert extract_command("look\n```bash\nls -la\n```\nmore") == "ls -la"
     assert extract_command("```sh\necho hi\n```") == "echo hi"
     assert extract_command("no block here") is None
+
+
+def test_exec_transport_preserves_utf8_and_survives_binary_output():
+    command = "printf 'héllo\\n'; printf 'warning\\n' >&2; printf '\\377'; exit 7"
+    result = subprocess.run(
+        ["bash", "-c", wrap_exec_for_transport(command)], capture_output=True, text=True
+    )
+    outcome = unwrap_exec_for_transport(result.stdout, result.stderr, result.returncode)
+    assert outcome.stdout == "héllo\n\ufffd"
+    assert outcome.stderr == "warning\n"
+    assert outcome.return_code == 7
     assert extract_command("```python\nprint(1)\n```") is None
     assert is_submit("done\nSUBMIT\n")
     assert is_submit("  SUBMIT  ")
@@ -74,6 +92,66 @@ def test_chat_payload_capture_fields():
     assert request.capture.router_fields == list(ROUTER_SUMMARY_FIELDS)
 
 
+def test_vllm_payload_and_response_preserve_actual_token_identity():
+    payload = chat_payload(
+        [{"role": "user", "content": "hi"}],
+        checkpoint="sft_3_1500",
+        max_tokens=8,
+        temperature=1,
+        top_p=0.95,
+        seed=7,
+        max_context=64,
+        reasoning_effort="high",
+        capture_router=False,
+        backend="vllm",
+    )
+    assert payload["return_token_ids"] is True
+    assert payload["logprobs"] is True
+    assert payload["tools"][0]["function"]["name"] == "exec"
+    assert "max_context" not in payload
+    response = {
+        "id": "chatcmpl-vllm-1",
+        "model": "sft_3_1500",
+        "prompt_token_ids": [11, 12, 13],
+        "choices": [
+            {
+                "message": {"role": "assistant", "content": "answer", "reasoning": "thinking"},
+                "finish_reason": "stop",
+                "token_ids": [21, 22],
+                "logprobs": {
+                    "content": [
+                        {"token": "21", "logprob": -0.25},
+                        {"token": "22", "logprob": -0.5},
+                    ]
+                },
+            }
+        ],
+    }
+    custom_response = copy.deepcopy(response)
+    custom_response["model"] = "a0_100m"
+    custom = normalize_vllm_response(custom_response, "a0_100m", "custom-base-revision")
+    assert custom["k2_interp"]["revision"] == "custom-base-revision"
+    normalized = normalize_vllm_response(response, "sft_3_1500")
+    assert normalized["k2_interp"]["input_ids"] == [11, 12, 13]
+    assert normalized["k2_interp"]["output_ids"] == [21, 22]
+    assert normalized["k2_interp"]["output_logprobs"] == [-0.25, -0.5]
+    assert normalized["choices"][0]["message"]["reasoning_content"] == "thinking"
+
+    missing = {"model": "sft_3_1500", "choices": [{"message": {}}]}
+    with pytest.raises(ValueError, match="token IDs"):
+        normalize_vllm_response(missing, "sft_3_1500")
+    with pytest.raises(ValueError, match="one sampled-token logprob"):
+        normalize_vllm_response(
+            {
+                "id": "bad",
+                "model": "sft_3_1500",
+                "prompt_token_ids": [11],
+                "choices": [{"token_ids": [21], "logprobs": {"content": []}}],
+            },
+            "sft_3_1500",
+        )
+
+
 def test_capture_spec_router_fields_validation():
     CaptureSpec(router_fields=["expert_ids", "router_entropy"], sites=[])
     with pytest.raises(ValueError, match="router_fields"):
@@ -93,7 +171,9 @@ class FakeServer:
 
     def __call__(self, messages):
         self.calls.append([dict(m) for m in messages])
-        content = self.turns.pop(0)
+        turn = self.turns.pop(0)
+        content = turn.get("content", "") if isinstance(turn, dict) else turn
+        tool_calls = turn.get("tool_calls") if isinstance(turn, dict) else None
         n = len(self.calls)
         prompt = list(range(100 * n, 100 * n + 5 + n))
         completion = [1000 + n, 1001 + n]
@@ -105,6 +185,7 @@ class FakeServer:
                         "role": "assistant",
                         "content": content,
                         "reasoning_content": f"thinking {n}",
+                        "tool_calls": tool_calls,
                     },
                     "finish_reason": "eos",
                 }
@@ -173,6 +254,45 @@ def test_loop_runs_commands_then_submits(tmp_path):
     assert result.n_output_tokens == 6
 
 
+def test_loop_awaits_async_transport(tmp_path):
+    class AsyncServer(FakeServer):
+        async def __call__(self, messages):
+            return super().__call__(messages)
+
+    async def execute(command):
+        return ExecOutcome("ok", "", 0)
+
+    loop = AgentLoop(AsyncServer(["SUBMIT"]), execute, tmp_path / "k2trace")
+    result = asyncio.run(loop.run("Solve the case."))
+    assert result.stop == "submitted"
+    assert result.turns == 1
+
+
+def test_sync_transport_does_not_block_harbor_event_loop(tmp_path):
+    async def scenario():
+        entered = threading.Event()
+        release = threading.Event()
+
+        class BlockingServer(FakeServer):
+            def __call__(self, messages):
+                entered.set()
+                assert release.wait(timeout=2), "sync transport was never released"
+                return super().__call__(messages)
+
+        async def execute(command):
+            return ExecOutcome("ok", "", 0)
+
+        loop = AgentLoop(BlockingServer(["SUBMIT"]), execute, tmp_path / "k2trace")
+        task = asyncio.create_task(loop.run("Solve the case."))
+        assert await asyncio.to_thread(entered.wait, 1)
+        assert not task.done()
+        release.set()
+        result = await task
+        assert result.stop == "submitted"
+
+    asyncio.run(scenario())
+
+
 def test_loop_idle_nudge_and_stop(tmp_path):
     result, _, server, seen = run_loop(
         tmp_path,
@@ -199,6 +319,85 @@ def test_loop_truncates_long_output(tmp_path):
     )
     observation = server.calls[1][-1]["content"]
     assert "characters truncated" in observation and len(observation) < 700
+
+
+def native_call(call_id, command, name="exec"):
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": json.dumps({"command": command})},
+    }
+
+
+def test_loop_executes_native_tools_and_preserves_tool_history(tmp_path):
+    result, _, server, seen = run_loop(
+        tmp_path,
+        [
+            {
+                "content": "",
+                "tool_calls": [
+                    native_call("call-1", "printf one"),
+                    native_call("call-2", "printf two"),
+                ],
+            },
+            "done\nSUBMIT",
+        ],
+        settings=LoopSettings(native_tools=True),
+    )
+    assert result.stop == "submitted"
+    assert seen == ["printf one", "printf two"]
+    history = server.calls[1]
+    assert history[2]["tool_calls"][0]["id"] == "call-1"
+    assert history[2]["reasoning_content"] == "thinking 1"
+    assert [(m["role"], m.get("tool_call_id")) for m in history[3:5]] == [
+        ("tool", "call-1"),
+        ("tool", "call-2"),
+    ]
+    records = [
+        json.loads(line)
+        for line in (tmp_path / "k2trace/trajectory.jsonl").read_text().splitlines()
+    ]
+    assert len(records[2]["tool_results"]) == 2
+    assert records[2]["tool_results"][0]["observation"].startswith("[exit 0]")
+
+
+def test_malformed_native_tool_is_not_executed(tmp_path):
+    result, _, server, seen = run_loop(
+        tmp_path,
+        [
+            {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "bad-1",
+                        "type": "function",
+                        "function": {"name": "exec", "arguments": "{not json"},
+                    }
+                ],
+            },
+            "SUBMIT",
+        ],
+        settings=LoopSettings(native_tools=True, max_idle_turns=2),
+    )
+    assert result.stop == "submitted"
+    assert seen == []
+    tool_message = server.calls[1][3]
+    assert tool_message["role"] == "tool" and tool_message["tool_call_id"] == "bad-1"
+    assert "JSON object string" in tool_message["content"]
+
+
+def test_native_call_validation_never_rewrites_unsupported_calls():
+    calls = native_shell_calls(
+        {
+            "tool_calls": [
+                native_call("read-1", "/etc/passwd", name="read_file"),
+                native_call("exec-1", "pwd"),
+            ]
+        }
+    )
+    assert "unsupported tool" in calls[0]["error"]
+    assert "command" not in calls[0]
+    assert calls[1]["command"] == "pwd"
 
 
 def test_frozen_trajectory_empty_payload(tmp_path):

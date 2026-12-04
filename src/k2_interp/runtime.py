@@ -117,7 +117,13 @@ class Runtime:
             try:
                 with NativeTrace(self.model, spec.capture, sink, telemetry=telemetry) as trace:
                     result = self.execute(
-                        sample, spec.generation, trace, spec.max_context, deadline
+                        sample,
+                        spec.generation,
+                        trace,
+                        spec.max_context,
+                        deadline,
+                        progress_every_tokens=spec.progress_every_tokens,
+                        progress_every_seconds=spec.progress_every_seconds,
                     )
                 result["sample"] = sample.model_dump()
                 result["input_sha256"] = digest(result["input_ids"])
@@ -141,7 +147,12 @@ class Runtime:
         trace: NativeTrace,
         max_context: int,
         deadline: float,
+        *,
+        progress_every_tokens: int = 32,
+        progress_every_seconds: float = 5.0,
     ) -> dict:
+        if progress_every_tokens < 1 or progress_every_seconds <= 0:
+            raise ValueError("Progress persistence intervals must be positive")
         prompt, continuation = token_inputs(self.tokenizer, sample)
         if trace.telemetry:
             trace.telemetry.prompt(prompt, self.tokenizer, self.identity)
@@ -160,6 +171,8 @@ class Runtime:
         forward_ids = prompt
         start = 0
         step = 0
+        last_commit_step = 0
+        last_commit_time = time.monotonic()
         # One final pass processes the last generated/teacher-forced token as well.
         while True:
             if time.monotonic() >= deadline:
@@ -185,18 +198,30 @@ class Runtime:
             logits = out.logits[0, -1].float()
             if generator is None:
                 generator = torch.Generator(device=logits.device).manual_seed(generation.seed)
+            finished = len(generated) == extra or bool(
+                generated and not continuation and generated[-1] in eos
+            )
             if trace.sink:
-                # Per-forward persistence also survives interruption during a long response.
                 trace.flush()
                 progress = {
-                    "input_ids": prompt,
-                    "output_ids": generated,
-                    "all_token_ids": all_ids,
-                    "output_logprobs": scores,
+                    "input_ids": tuple(prompt),
+                    "output_ids": tuple(generated),
+                    "all_token_ids": tuple(all_ids),
+                    "output_logprobs": tuple(scores),
                     "processed_tokens": len(all_ids),
                     "step": step,
                     "phase": phase,
                 }
+                # Keep the latest state in memory for failure/deadline recovery,
+                # but avoid a growing JSON write plus Volume commit per forward.
+                trace.sink.generation_progress = progress
+                now = time.monotonic()
+                commit_progress = (
+                    step == 0
+                    or finished
+                    or step - last_commit_step >= progress_every_tokens
+                    or now - last_commit_time >= progress_every_seconds
+                )
                 if trace.telemetry:
                     trace.telemetry.forward_complete(
                         trace.sink,
@@ -206,10 +231,13 @@ class Runtime:
                         self.tokenizer,
                         self.model.generation_config,
                         progress,
+                        persist=commit_progress,
                     )
-                else:
-                    trace.sink.checkpoint(progress)
-            if len(generated) == extra or (generated and not continuation and generated[-1] in eos):
+                elif commit_progress:
+                    trace.sink.checkpoint()
+                if commit_progress:
+                    last_commit_step, last_commit_time = step, now
+            if finished:
                 break
             next_token = (
                 continuation[len(generated)]
