@@ -35,6 +35,8 @@ class TrainingConfig(Contract):
     device: str = "cuda"
     checkpoint_steps: int = Field(default=100, ge=1)
     max_steps: int = Field(default=10000, ge=1)
+    train_split: str = "train"
+    evaluation_split: str = "validation"
 
 
 class SparseDictionary(nn.Module):
@@ -113,14 +115,16 @@ class SparseDictionary(nn.Module):
 
 
 @torch.no_grad()
-def fit_normalization(model: SparseDictionary, dataset: ActivationDataset, batch_size: int):
+def fit_normalization(
+    model: SparseDictionary, dataset: ActivationDataset, batch_size: int, split="train"
+):
     count = 0
     sums = [
         torch.zeros_like(model.input_mean, device="cpu", dtype=torch.float64),
         torch.zeros_like(model.target_mean, device="cpu", dtype=torch.float64),
     ]
     squares = [torch.zeros_like(s) for s in sums]
-    for x, y in dataset.batches("train", batch_size):
+    for x, y in dataset.batches(split, batch_size):
         count += len(x)
         for j, t in enumerate((x, y)):
             sums[j] += t.double().sum(0)
@@ -177,8 +181,8 @@ def train_from_config(config: dict, *, root: str | Path = ".", commit=lambda: No
     ):
         raise ValueError("Training paths must remain within artifact root")
     ds = ActivationDataset(dataset_path)
-    # Fail before a training job if held-out data are absent.
-    next(ds.batches("validation", cfg.batch_size))
+    # Fail before a training job if the declared evaluation rows are absent.
+    next(ds.batches(cfg.evaluation_split, cfg.batch_size))
     view_pairs = [(v["run"], v["site"]) for v in ds.manifest["views"]]
     if cfg.kind == "sae":
         if len(ds.input_views) != 1 or len(ds.target_views) != 1 or view_pairs[0] != view_pairs[1]:
@@ -194,7 +198,7 @@ def train_from_config(config: dict, *, root: str | Path = ".", commit=lambda: No
     model = SparseDictionary(ds.input_dims, ds.target_dims, cfg.width, cfg.k, cfg.kind).to(
         cfg.device
     )
-    fit_normalization(model, ds, cfg.batch_size)
+    fit_normalization(model, ds, cfg.batch_size, split=cfg.train_split)
     optimizer = torch.optim.Adam(model.parameters(), lr=cfg.learning_rate)
     output.mkdir(parents=True, exist_ok=True)
     identity = digest({"config": config, "dataset": ds.manifest["dataset_sha256"]})
@@ -235,7 +239,7 @@ def train_from_config(config: dict, *, root: str | Path = ".", commit=lambda: No
     next_epoch, next_batch = start_epoch, start_batch
     for epoch in range(start_epoch, cfg.epochs):
         for batch, (x, y) in enumerate(
-            ds.batches("train", cfg.batch_size, seed=cfg.seed + epoch, shuffle=True)
+            ds.batches(cfg.train_split, cfg.batch_size, seed=cfg.seed + epoch, shuffle=True)
         ):
             if epoch == start_epoch and batch < start_batch:
                 continue
@@ -265,7 +269,7 @@ def train_from_config(config: dict, *, root: str | Path = ".", commit=lambda: No
         candidates = []
         calibration_rows = 0
         for i, (x, _) in enumerate(
-            ds.batches("train", cfg.batch_size, seed=cfg.seed, shuffle=True)
+            ds.batches(cfg.train_split, cfg.batch_size, seed=cfg.seed, shuffle=True)
         ):
             x = x.to(cfg.device)
             calibration_rows += len(x)
@@ -277,7 +281,10 @@ def train_from_config(config: dict, *, root: str | Path = ".", commit=lambda: No
         wanted = min(cfg.k * calibration_rows, reservoir.numel())
         cutoff = reservoir.kthvalue(max(1, reservoir.numel() - wanted + 1)).values
         model.threshold.copy_(cutoff.to(cfg.device))
-    metrics = evaluate(model, ds, batch_size=cfg.batch_size)
+    metrics = evaluate(model, ds, split=cfg.evaluation_split, batch_size=cfg.batch_size)
+    metrics["independent_evaluation"] = cfg.evaluation_split != cfg.train_split
+    if cfg.evaluation_split == cfg.train_split:
+        metrics["evaluation_scope"] = "same_rows_in_sample_not_independent_validation"
     state_path = output / "dictionary.safetensors"
     save_file(
         {k: v.detach().cpu().contiguous() for k, v in model.state_dict().items()}, str(state_path)

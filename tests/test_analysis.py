@@ -24,7 +24,7 @@ from k2_interp.runtime import Runtime
 from k2_interp.schema import CaptureSpec, GenerationSpec, RunSpec, Sample
 
 
-def synthetic_runs(root):
+def synthetic_runs(root, exploratory=False):
     torch.manual_seed(12)
     transform = torch.randn(8, 8)
     for name in ("a", "b"):
@@ -35,10 +35,11 @@ def synthetic_runs(root):
             if name == "b":
                 x = x @ transform
             y = x @ transform + 0.2 * x.relu()
+            split = "exploratory" if exploratory else "train" if i < 3 else "validation"
             sample = Sample(
                 id=f"s{i}",
                 input_ids=list(range(96)),
-                split="train" if i < 3 else "validation",
+                split=split,
                 template_group=f"g{i}",
             )
             sink = writer.sample(sample.id, 1_000_000)
@@ -99,6 +100,76 @@ def test_dictionary_end_to_end(tmp_path, kind):
     assert feature_report(tmp_path / "dict", tmp_path / "data", tmp_path / "features.json")[
         "features"
     ]
+
+
+def test_dictionary_marks_in_sample_evaluation_explicitly(tmp_path):
+    synthetic_runs(tmp_path)
+    views = [
+        {
+            "name": "input_a",
+            "run": str(tmp_path / "a"),
+            "site": "layers.1.resid_post",
+            "role": "input",
+        },
+        {
+            "name": "target_a",
+            "run": str(tmp_path / "a"),
+            "site": "layers.1.resid_post",
+            "role": "target",
+        },
+    ]
+    build_dataset(views, tmp_path / "data")
+    cfg = {
+        "kind": "sae",
+        "dataset": "data",
+        "output": "dict",
+        "device": "cpu",
+        "width": 32,
+        "k": 8,
+        "epochs": 1,
+        "batch_size": 64,
+        "learning_rate": 0.01,
+        "max_steps": 2,
+        "train_split": "train",
+        "evaluation_split": "train",
+    }
+    meta = train_from_config(cfg, root=tmp_path)
+    assert meta["metrics"]["split"] == "train"
+    assert meta["metrics"]["independent_evaluation"] is False
+    assert meta["metrics"]["evaluation_scope"] == "same_rows_in_sample_not_independent_validation"
+
+
+def test_crosscoder_accepts_explicit_exploratory_split(tmp_path):
+    synthetic_runs(tmp_path, exploratory=True)
+    views = []
+    for role in ("input", "target"):
+        for name in ("a", "b"):
+            views.append(
+                {
+                    "name": f"{role}_{name}",
+                    "run": str(tmp_path / name),
+                    "site": "layers.1.resid_post",
+                    "role": role,
+                }
+            )
+    build_dataset(views, tmp_path / "data")
+    cfg = {
+        "kind": "crosscoder",
+        "dataset": "data",
+        "output": "dict",
+        "device": "cpu",
+        "width": 32,
+        "k": 8,
+        "epochs": 1,
+        "batch_size": 64,
+        "learning_rate": 0.01,
+        "max_steps": 2,
+        "train_split": "exploratory",
+        "evaluation_split": "exploratory",
+    }
+    meta = train_from_config(cfg, root=tmp_path)
+    assert meta["metrics"]["split"] == "exploratory"
+    assert meta["metrics"]["independent_evaluation"] is False
 
 
 def test_alignment_and_integrity(tmp_path):
