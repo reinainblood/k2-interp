@@ -28,6 +28,15 @@ def load_inputs(dataset: str | Path, prompts_dir: str | Path) -> tuple[list[dict
     return rows, prompts
 
 
+def select_problems(rows: list[dict], problem_ids: list[str] | None) -> list[dict]:
+    if not problem_ids:
+        return rows
+    selected = [row for row in rows if row["problem_id"] in problem_ids]
+    if len(selected) != len(problem_ids):
+        raise ValueError(f"Requested CritPt problem IDs were not found: {problem_ids}")
+    return selected
+
+
 def turn_payloads(
     row: dict, seed: int, prompts: dict, checkpoint: str = "sft_3_1500"
 ) -> tuple[dict, dict]:
@@ -204,12 +213,14 @@ def main() -> None:
         default="https://snorkelai-fdr--k2-interp-vllm-sft-3-1500-serve.us-east.modal.run",
     )
     parser.add_argument("--seeds", nargs="+", type=int, default=[7, 17, 37, 71, 107])
+    parser.add_argument("--problem-id", action="append", dest="problem_ids")
     parser.add_argument("--concurrency", type=int, default=32)
     parser.add_argument("--transport", choices=["http", "modal"], default="http")
     parser.add_argument("--checkpoint", default="sft_3_1500")
     parser.add_argument("--transport-app", default="k2-interp-transport-sft-3-1500")
     args = parser.parse_args()
     rows, prompts = load_inputs(args.dataset, args.prompts_dir)
+    rows = select_problems(rows, args.problem_ids)
     token = proxy_token(args.env_file) if args.transport == "http" else ""
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)

@@ -7,6 +7,7 @@ from k2_interp.critpt import (
     post_with_redirects,
     resume_state,
     run_task,
+    select_problems,
     turn_payloads,
 )
 
@@ -44,6 +45,18 @@ def test_turn_payloads_preserve_required_empty_thinking_field(tmp_path):
 def test_extract_code_matches_last_fenced_block():
     assert extract_code("before\n```python\nx=1\n```\nafter") == "x=1"
     assert extract_code("x=2") == "x=2"
+
+
+def test_select_problems_is_explicit_and_complete():
+    rows = [{"problem_id": "p1"}, {"problem_id": "p2"}]
+    assert select_problems(rows, ["p2"]) == [{"problem_id": "p2"}]
+    assert select_problems(rows, None) == rows
+    try:
+        select_problems(rows, ["missing"])
+    except ValueError as exc:
+        assert "not found" in str(exc)
+    else:
+        raise AssertionError("missing problem ID was accepted")
 
 
 def test_resume_includes_cached_token_and_timing_totals(tmp_path):
