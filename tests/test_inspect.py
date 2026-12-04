@@ -382,6 +382,42 @@ def test_merged_checkpoint_requires_and_uses_explicit_revision(creds, monkeypatc
     )
 
 
+def test_modal_transport_uses_fdr_function_without_local_proxy(creds, monkeypatch):
+    import modal
+
+    monkeypatch.setenv("K2_CHECKPOINT_REVISION", CHECKPOINTS["sft_3_1500"])
+    model = K2InterpAPI(
+        "a0_100m",
+        endpoint="https://example.modal.run",
+        backend="vllm",
+        transport_app="k2-interp-transport-sft-3-1500-a0",
+    )
+    expected = response(
+        "a0_100m",
+        "answer",
+        "thinking",
+        [1, 2],
+        [3],
+        "run-a0",
+        rev=CHECKPOINTS["sft_3_1500"],
+    )
+
+    class FakeFunction:
+        def remote(self, payload):
+            assert payload["model"] == "a0_100m"
+            return expected
+
+    calls = []
+
+    def from_name(app, function, environment_name):
+        calls.append((app, function, environment_name))
+        return FakeFunction()
+
+    monkeypatch.setattr(modal.Function, "from_name", from_name)
+    assert model._post({"model": "a0_100m", "messages": []}) is expected
+    assert calls == [("k2-interp-transport-sft-3-1500-a0", "request", "FDR")]
+
+
 def test_provider_resolves_through_entry_point(creds):
     model = get_model("k2interp/sft_3_1500", trace_dir=str(creds / "t"), memoize=False)
     assert isinstance(model.api, K2InterpAPI)

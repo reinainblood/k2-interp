@@ -198,6 +198,7 @@ class K2InterpAPI(ModelAPI):
         config: GenerateConfig | None = None,
         endpoint: str | None = None,
         backend: str = "reference",
+        transport_app: str | None = None,
         capture_router: bool = False,
         max_context: int = 524288,
         trace_dir: str | None = None,
@@ -224,6 +225,7 @@ class K2InterpAPI(ModelAPI):
         if backend not in ("reference", "vllm"):
             raise ValueError("k2interp: backend must be reference or vllm")
         self.backend = backend
+        self.transport_app = transport_app
         self.endpoint = endpoint or base_url or os.environ.get("K2_INTERP_ENDPOINT")
         if not self.endpoint:
             raise ValueError("k2interp: set K2_INTERP_ENDPOINT or -M endpoint=https://...")
@@ -245,7 +247,7 @@ class K2InterpAPI(ModelAPI):
         return "all"
 
     def connection_key(self) -> str:
-        return f"{self.endpoint}|{self.checkpoint}"
+        return f"{self.endpoint}|{self.checkpoint}|{self.transport_app or 'http'}"
 
     def should_retry(self, ex: Exception) -> bool:
         if isinstance(ex, GatewayError):
@@ -317,6 +319,13 @@ class K2InterpAPI(ModelAPI):
             )
 
     def _post(self, payload: dict) -> dict:
+        if self.transport_app:
+            import modal
+
+            function = modal.Function.from_name(
+                self.transport_app, "request", environment_name="FDR"
+            )
+            return function.remote(payload)
         url = self.endpoint.rstrip("/") + "/v1/chat/completions"
         try:
             # Resolved through the harbor module so tests patch one function for both.
@@ -349,6 +358,7 @@ class K2InterpAPI(ModelAPI):
                         "checkpoint": self.checkpoint,
                         "revision": self.revision,
                         "backend": self.backend,
+                        "transport_app": self.transport_app,
                         "sampling": self.sampling(config),
                         "max_context": self.max_context,
                         "capture_router": self.capture_router,

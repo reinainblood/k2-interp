@@ -37,6 +37,7 @@ The model name is the registry checkpoint tag. Model args (`-M`):
 | --- | --- | --- |
 | `endpoint` | `$K2_INTERP_ENDPOINT` | gateway base URL (`--model-base-url` also works) |
 | `backend` | `reference` | `reference` or `vllm`; vLLM requests and normalizes exact prompt/completion token IDs |
+| `transport_app` | unset | use the named authenticated FDR Modal transport instead of direct HTTP |
 | `capture_router` | `false` | ask for summary routing fields live on every turn |
 | `max_context` | `524288` | sent as `max_context` on every request; overflow raises, never compacts |
 | `trace_dir` | `$K2_INTERP_TRACE_DIR` or `logs/k2trace` | root for frozen traces |
