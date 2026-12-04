@@ -56,6 +56,8 @@ image = (
             "HF_HUB_DISABLE_TELEMETRY": "1",
             "HF_DEACTIVATE_ASYNC_LOAD": "1",
             "K2_CHECKPOINT": CHECKPOINT,
+            "K2_MODEL_PATH": CUSTOM_MODEL_PATH or "",
+            "K2_CHECKPOINT_REVISION": REVISION,
         }
     )
 )
@@ -67,6 +69,18 @@ transport_image = (
     .add_local_file(str(PROJECT / "README.md"), "/opt/k2-interp/README.md", copy=True)
     .run_commands("pip install --no-deps /opt/k2-interp")
 )
+
+
+def validate_merged_checkpoint(model_path: Path, revision: str) -> dict:
+    receipt = json.loads((model_path / "merge-receipt.json").read_text())
+    if receipt.get("status") != "complete" or receipt["base"]["revision"] != revision:
+        raise ValueError("Merged checkpoint does not match the requested base revision")
+    shards = sorted(model_path.glob("*.safetensors"))
+    if len(shards) != receipt["weight_shards"]:
+        raise ValueError("Merged checkpoint shard count mismatch")
+    if sum(path.stat().st_size for path in shards) != receipt["weight_bytes"]:
+        raise ValueError("Merged checkpoint byte count mismatch")
+    return receipt
 
 
 @app.function(
@@ -89,14 +103,8 @@ transport_image = (
 @modal.web_server(8000, startup_timeout=1800, requires_proxy_auth=True)
 def serve():
     if CUSTOM_MODEL_PATH:
-        receipt = json.loads((MODEL_PATH / "merge-receipt.json").read_text())
-        if receipt.get("status") != "complete" or receipt["base"]["revision"] != REVISION:
-            raise ValueError("Merged checkpoint does not match the requested base revision")
-        shards = sorted(MODEL_PATH.glob("*.safetensors"))
-        if len(shards) != receipt["weight_shards"]:
-            raise ValueError("Merged checkpoint shard count mismatch")
-        if sum(path.stat().st_size for path in shards) != receipt["weight_bytes"]:
-            raise ValueError("Merged checkpoint byte count mismatch")
+        receipt = validate_merged_checkpoint(MODEL_PATH, REVISION)
+        weight_manifest_sha256 = receipt["base"]["weight_manifest_sha256"]
     else:
         lock = json.loads((MODEL_PATH / "snapshot.json").read_text())
         if (
@@ -112,6 +120,7 @@ def serve():
             path = MODEL_PATH / name
             if not path.is_file() or path.stat().st_size != meta["size"]:
                 raise ValueError(f"Incomplete checkpoint shard: {name}")
+        weight_manifest_sha256 = lock["weight_manifest_sha256"]
     names = (
         subprocess.check_output(
             ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], text=True
@@ -126,7 +135,7 @@ def serve():
             {
                 "checkpoint": CHECKPOINT,
                 "revision": REVISION,
-                "weight_manifest_sha256": lock["weight_manifest_sha256"],
+                "weight_manifest_sha256": weight_manifest_sha256,
                 "gpus": names,
                 "recipe": "IFM vLLM H200 single-node TP8+EP BF16",
             }
