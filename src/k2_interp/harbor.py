@@ -167,7 +167,7 @@ def post_json(url: str, payload: dict, headers: dict, timeout: float) -> dict:
         return json.loads(response.read().decode())
 
 
-def normalize_vllm_response(response: dict, checkpoint: str) -> dict:
+def normalize_vllm_response(response: dict, checkpoint: str, revision: str | None = None) -> dict:
     """Adapt vLLM's actual token identity to the frozen-trajectory contract.
 
     Never reconstruct either token sequence from rendered text. vLLM returns
@@ -196,7 +196,7 @@ def normalize_vllm_response(response: dict, checkpoint: str) -> dict:
     message.setdefault("reasoning_content", "")
     choice["message"] = message
     response["k2_interp"] = {
-        "revision": CHECKPOINTS[checkpoint],
+        "revision": revision or CHECKPOINTS[checkpoint],
         "run_id": response["id"],
         "captured": False,
         "input_ids": prompt_ids,

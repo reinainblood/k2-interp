@@ -14,6 +14,7 @@ import httpx
 import yaml
 
 from .harbor import normalize_vllm_response
+from .registry import CHECKPOINTS
 
 
 def load_inputs(dataset: str | Path, prompts_dir: str | Path) -> tuple[list[dict], dict]:
@@ -27,11 +28,13 @@ def load_inputs(dataset: str | Path, prompts_dir: str | Path) -> tuple[list[dict
     return rows, prompts
 
 
-def turn_payloads(row: dict, seed: int, prompts: dict) -> tuple[dict, dict]:
+def turn_payloads(
+    row: dict, seed: int, prompts: dict, checkpoint: str = "sft_3_1500"
+) -> tuple[dict, dict]:
     system = prompts["turn1"]["system"]
     user = prompts["turn1"]["user"].format(problem=row["problem"])
     base = {
-        "model": "sft_3_1500",
+        "model": checkpoint,
         "temperature": 0.0,
         "top_p": 1.0,
         "seed": seed,
@@ -56,7 +59,9 @@ def extract_code(text: str) -> str:
     return (matches[-1] if matches else text or "").strip()
 
 
-def post_with_redirects(client: httpx.Client, base_url: str, payload: dict) -> dict:
+def post_with_redirects(
+    client: httpx.Client, base_url: str, payload: dict, checkpoint: str = "sft_3_1500"
+) -> dict:
     response = client.post(base_url + "/v1/chat/completions", json=payload)
     # Match the serving function's 24-hour lifetime; long official generations
     # must not be failed by an arbitrary client-side polling cutoff.
@@ -76,29 +81,34 @@ def post_with_redirects(client: httpx.Client, base_url: str, payload: dict) -> d
         response = client.get(destination)
     if response.status_code != 200:
         raise RuntimeError(f"vLLM returned HTTP {response.status_code}: {response.text[:500]}")
-    return normalize_vllm_response(response.json(), "sft_3_1500")
+    return normalize_vllm_response(response.json(), checkpoint, CHECKPOINTS["sft_3_1500"])
 
 
-def post_modal(payload: dict) -> dict:
+def post_modal(payload: dict, transport_app: str = "k2-interp-transport-sft-3-1500") -> dict:
     import modal
 
-    function = modal.Function.from_name(
-        "k2-interp-transport-sft-3-1500", "request", environment_name="FDR"
-    )
+    function = modal.Function.from_name(transport_app, "request", environment_name="FDR")
     return function.remote(payload)
 
 
 def run_task(
-    row: dict, seed: int, prompts: dict, base_url: str, token: str, transport: str = "http"
+    row: dict,
+    seed: int,
+    prompts: dict,
+    base_url: str,
+    token: str,
+    transport: str = "http",
+    checkpoint: str = "sft_3_1500",
+    transport_app: str = "k2-interp-transport-sft-3-1500",
 ) -> dict:
-    first, second = turn_payloads(row, seed, prompts)
+    first, second = turn_payloads(row, seed, prompts, checkpoint)
     headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
     started = time.perf_counter()
-    post = post_modal if transport == "modal" else None
+    post = (lambda payload: post_modal(payload, transport_app)) if transport == "modal" else None
     if post is None and transport != "http":
         raise ValueError(f"Unknown transport {transport!r}")
     with httpx.Client(headers=headers, timeout=1800) as client:
-        turn1 = post(first) if post else post_with_redirects(client, base_url, first)
+        turn1 = post(first) if post else post_with_redirects(client, base_url, first, checkpoint)
         first_message = turn1["choices"][0]["message"]
         turn1_text = re.sub(
             r"<think>.*?</think>|<thinking>.*?</thinking>",
@@ -121,13 +131,17 @@ def run_task(
         second_payload.pop("turn2_template")
         second_payload.pop("turn1_user")
         second_payload.pop("system")
-        turn2 = post(second_payload) if post else post_with_redirects(client, base_url, second_payload)
+        turn2 = (
+            post(second_payload)
+            if post
+            else post_with_redirects(client, base_url, second_payload, checkpoint)
+        )
     elapsed = time.perf_counter() - started
     turn2_message = turn2["choices"][0]["message"]
     submission = {
         "problem_id": row["problem_id"],
         "generated_code": f"```python\n{extract_code(turn2_message.get('content') or '')}\n```",
-        "model": "sft_3_1500",
+        "model": checkpoint,
         "generation_config": {
             "temperature": 0.0,
             "top_p": 1.0,
@@ -192,11 +206,20 @@ def main() -> None:
     parser.add_argument("--seeds", nargs="+", type=int, default=[7, 17, 37, 71, 107])
     parser.add_argument("--concurrency", type=int, default=32)
     parser.add_argument("--transport", choices=["http", "modal"], default="http")
+    parser.add_argument("--checkpoint", default="sft_3_1500")
+    parser.add_argument("--transport-app", default="k2-interp-transport-sft-3-1500")
     args = parser.parse_args()
     rows, prompts = load_inputs(args.dataset, args.prompts_dir)
     token = proxy_token(args.env_file) if args.transport == "http" else ""
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
+    identity_path = output / "checkpoint.json"
+    if (
+        identity_path.exists()
+        and json.loads(identity_path.read_text())["checkpoint"] != args.checkpoint
+    ):
+        raise ValueError("Output directory belongs to a different checkpoint")
+    identity_path.write_text(json.dumps({"checkpoint": args.checkpoint}, indent=2) + "\n")
     responses_path = output / "responses.jsonl"
     submissions_path = output / "submissions.jsonl"
     progress_path = output / "progress.json"
@@ -236,10 +259,17 @@ def main() -> None:
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as pool:
         futures = {
-            pool.submit(run_task, row, seed, prompts, args.base_url, token, args.transport): (
+            pool.submit(
+                run_task,
                 row,
                 seed,
-            )
+                prompts,
+                args.base_url,
+                token,
+                args.transport,
+                args.checkpoint,
+                args.transport_app,
+            ): (row, seed)
             for row, seed in work
         }
         for future in concurrent.futures.as_completed(futures):

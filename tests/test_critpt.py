@@ -37,6 +37,8 @@ def test_turn_payloads_preserve_required_empty_thinking_field(tmp_path):
     assert second["seed"] == 7
     assert second["return_token_ids"] is True
     assert second["logprobs"] is True
+    custom, _ = turn_payloads(rows[0], 7, prompts, "a0_100m")
+    assert custom["model"] == "a0_100m"
 
 
 def test_extract_code_matches_last_fenced_block():
@@ -131,7 +133,7 @@ def test_turn2_includes_empty_reasoning_content(monkeypatch):
             "usage": {"completion_tokens": 1},
         }
 
-    def post(client, base_url, payload):
+    def post(client, base_url, payload, *_args):
         calls.append(payload)
         return response("Final Answer: 1.23" if len(calls) == 1 else "```python\nx=1\n```")
 
@@ -175,7 +177,7 @@ def test_modal_transport_uses_fdr_authenticated_lane(monkeypatch):
             "usage": {"completion_tokens": 1},
         }
 
-    def post(payload):
+    def post(payload, *_args):
         calls.append(payload)
         return response("Final Answer: 1.23" if len(calls) == 1 else "```python\nx=1\n```")
 
